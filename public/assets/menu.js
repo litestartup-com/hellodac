@@ -130,7 +130,7 @@ export const nodeMenuItems = (n) => {
   if (!n.managed) {
     // For an externally managed node the manager does not own the lifecycle, so it only offers logs and native access.
     items.push(menuItemHtml({ kind: 'note', label: t('nodes.externalManual') }))
-  } else if (n.state === 'cold' || n.state === 'offline') {
+  } else if (n.state === 'cold' || n.state === 'offline' || n.state === 'asleep') {
     items.push(menuItemHtml({ label: t('nodes.action.start'), attrs: `data-node-up="${id}"` }))
   } else {
     items.push(menuItemHtml({ label: t('nodes.action.stop'), attrs: `data-node-down="${id}"${disabled}` }))

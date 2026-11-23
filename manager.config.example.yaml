@@ -1,6 +1,25 @@
 # DAC config template. Copy it to manager.config.yaml and fill in the real values.
 # manager.config.yaml is excluded by .gitignore (a personal config never enters git).
 
+# The config structure version (P0, hive/plan-config-version-switch). A new install starts at the
+# current version; upgrades migrate automatically at boot.
+config_version: 4
+
+# Fleet P2: the project registry (one program = one project). A personal/standalone deployment has
+# no project, so it stays empty; an agent without project_id is fleet-level.
+projects: {}
+
+# Fleet P5-2: the team template registry (custom templates; the built-in "three-piece" -- one brain,
+# one dev, one reviewer -- is always available and needs no entry here). A template declares how many
+# agents of each role a project team needs; a role left out means zero of that role. A personal
+# deployment has no teams, so it stays empty.
+# templates:
+#   my-team:
+#     roles:
+#       brain: 1
+#       dev: 2
+#       reviewer: 1
+
 listen:
   host: 127.0.0.1        # change to 0.0.0.0 before exposing it publicly, and make sure TLS terminates in front
   port: 8080

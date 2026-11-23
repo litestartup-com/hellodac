@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { FastifyInstance, preHandlerHookHandler } from 'fastify'
 import { desc, eq } from 'drizzle-orm'
 import { z } from 'zod'
+import { isTargetFailure, resolveDispatchTarget } from '../dispatch-target.js'
 import type { AppConfig } from '../config.js'
 import type { Db } from '../db/index.js'
 import { schema } from '../db/index.js'
@@ -28,7 +29,18 @@ const scheduleFields = {
   prompt: z.string().min(1).max(20_000),
 }
 
-const createBody = z.object({ agentId: z.string().min(1), ...scheduleFields })
+const createBody = z
+  .object({
+    // Fleet R3: name an agent (legacy) or a role (+ optional project); the scheduler resolves a role
+    // at fire time so adding/replacing a node needs no schedule edit.
+    agentId: z.string().min(1).optional(),
+    role: z.string().min(1).max(40).optional(),
+    project: z.string().min(1).max(120).nullable().optional(),
+    ...scheduleFields,
+  })
+  .refine((b) => (b.agentId === undefined) !== (b.role === undefined), {
+    message: 'give exactly one of agentId or role',
+  })
 
 const patchBody = z
   .object({
@@ -55,7 +67,9 @@ export const registerCronRoutes = (
       crons: rows.map((row) => ({
         id: row.id,
         agentId: row.agentId,
-        agentName: config.agents[row.agentId]?.name ?? row.agentId,
+        targetRole: row.targetRole ?? null,
+        targetProject: row.targetProject ?? null,
+        agentName: config.agents[row.agentId]?.name ?? row.targetRole ?? row.agentId,
         name: row.name,
         schedule: row.schedule,
         timezone: row.timezone,
@@ -80,7 +94,15 @@ export const registerCronRoutes = (
       return reply.code(400).send({ error: 'invalid_body', detail: parsed.error.issues.map((i) => i.message) })
     }
     const body = parsed.data
-    if (config.agents[body.agentId] === undefined) return reply.code(404).send({ error: 'unknown_agent' })
+    const target = resolveDispatchTarget(
+      { agentId: body.agentId, role: body.role, project: body.project },
+      config.agents,
+      config.roles ?? {},
+    )
+    if (isTargetFailure(target)) {
+      const code = target.error === 'ambiguous_selector' ? 400 : 404
+      return reply.code(code).send({ error: target.error, detail: target.detail })
+    }
 
     const problem = scheduleProblem(body.schedule, body.timezone)
     if (problem !== null) return reply.code(400).send({ error: 'invalid_schedule', detail: problem })
@@ -90,7 +112,9 @@ export const registerCronRoutes = (
       db.insert(schema.cron)
         .values({
           id,
-          agentId: body.agentId,
+          agentId: target.agentId,
+          targetRole: body.role ?? null,
+          targetProject: body.project === undefined ? null : body.project,
           name: body.name,
           schedule: body.schedule,
           timezone: body.timezone,

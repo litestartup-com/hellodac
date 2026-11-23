@@ -311,6 +311,37 @@ test('scheduled runs stop at the daily budget, without counting as failures', as
   s.stop()
 })
 
+test('Fleet P5-7: the runner budget is scoped to the schedule agent\'s project, with the global value as fallback', async () => {
+  const db = makeDb()
+  db.update(schema.agent).set({ projectId: 'pa' }).where(eq(schema.agent.id, 'personal')).run()
+  seedCron(db)
+  seedUsage(db, 5_000_000) // $5 spent today by the project's agent
+  const projectCfg: AppConfig = {
+    ...configWith({ dailyBudgetMicroUsd: null }),
+    agents: { personal: { ...AGENT, projectId: 'pa' } },
+    projects: {
+      pa: { id: 'pa', name: 'Program A', boardId: 'pa', boardUrl: null, giteaOrg: 'dev', programDir: '/p/pa', archived: false, brainDailyBudgetMicroUsd: null, runnerDailyBudgetMicroUsd: 2_000_000 },
+    },
+  }
+  let called = false
+  const s = new Scheduler(deps(db, { config: projectCfg, runTurn: async () => { called = true; return outcome() } }))
+  const result = await s.attempt('c1')
+  assert.equal(called, false, 'the project is over its own $2 cap, so no turn runs')
+  assert.equal(result.skipped, 'budget')
+
+  // Fallback: a project with no own budget falls back to the global runner budget.
+  const fallbackCfg: AppConfig = {
+    ...projectCfg,
+    runner: { ...projectCfg.runner, dailyBudgetMicroUsd: 1_000_000 },
+    projects: { pa: { ...projectCfg.projects!['pa']!, runnerDailyBudgetMicroUsd: null } },
+  }
+  const s2 = new Scheduler(deps(db, { config: fallbackCfg, runTurn: async () => { called = true; return outcome() } }))
+  const result2 = await s2.attempt('c1')
+  assert.equal(result2.skipped, 'budget', 'a project with no own budget falls back to the global cap')
+  s.stop()
+  s2.stop()
+})
+
 test('an unpriced record today blocks the budget check instead of reading as zero', async () => {
   const db = makeDb()
   seedCron(db)

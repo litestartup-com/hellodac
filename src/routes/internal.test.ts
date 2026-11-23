@@ -9,6 +9,7 @@ import { DEFAULT_PRICING } from '../pricing.js'
 // straight to runAgent, so the whole file runs on the scripted in-memory fake (no HTTP anywhere).
 import { FakeSessionDriver, type FakeScript } from '../session-driver/fake.js'
 import type { SessionDriver } from '../session-driver/port.js'
+import { NOOP_LIFECYCLE } from '../nodes/agent-lifecycle.js'
 import { registerInternalRoutes } from './internal.js'
 import type { Scheduler } from '../cron/schedule.js'
 // Debt C3: agent construction / temp dirs / the test DB consolidate into the test harness.
@@ -84,7 +85,7 @@ const boot = (script: FakeScript = SUCCESS, opts: { omitUpstream?: boolean } = {
     opts.omitUpstream === true ? [] : [['A', upstream]],
   )
   const schedulerStub = { reload: () => {}, nextRunAt: () => null, problemFor: () => null } as unknown as Scheduler
-  registerInternalRoutes(app, config, db, upstreamClients, schedulerStub)
+  registerInternalRoutes(app, config, db, upstreamClients, schedulerStub, NOOP_LIFECYCLE)
   return { app, db, upstream, config, workspace }
 }
 
@@ -152,6 +153,34 @@ test('agents list: shape and busy flag', async () => {
   assert.equal(body.agents[0]?.id, 'personal')
   assert.equal(body.agents[0]?.busy, false)
   assert.equal(body.agents[0]?.chatCount, 0)
+})
+
+test('Fleet P5-9: the agents list exposes role + projectId, and /reviewers returns the review roster', async () => {
+  const { app, config } = boot()
+  // A fleet-level reviewer (role=reviewer, no project) + a project reviewer + a dev.
+  config.agents['fleet-reviewer'] = agentWith({ id: 'fleet-reviewer', name: 'Fleet Reviewer', workspacePath: tempDir('fr-ws'), role: 'reviewer', projectId: null })
+  config.agents['proj-reviewer'] = agentWith({ id: 'proj-reviewer', name: 'Project Reviewer', workspacePath: tempDir('pr-ws'), role: 'reviewer', projectId: 'dac' })
+  config.agents['dev-b'] = agentWith({ id: 'dev-b', name: 'Dev B', workspacePath: tempDir('devb-ws'), role: 'dev', projectId: 'dac' })
+
+  const list = await app.inject({ method: 'GET', url: '/api/internal/agents', headers: authed() })
+  assert.equal(list.statusCode, 200)
+  const byId = Object.fromEntries((list.json().agents as Array<{ id: string; role: string | null; projectId: string | null }>).map((a) => [a.id, a]))
+  assert.equal(byId['fleet-reviewer']?.role, 'reviewer')
+  assert.equal(byId['fleet-reviewer']?.projectId, null, 'a fleet reviewer has no project binding')
+  assert.equal(byId['proj-reviewer']?.role, 'reviewer')
+  assert.equal(byId['proj-reviewer']?.projectId, 'dac')
+  assert.equal(byId['dev-b']?.role, 'dev')
+
+  const res = await app.inject({ method: 'GET', url: '/api/internal/reviewers', headers: authed() })
+  assert.equal(res.statusCode, 200)
+  const reviewers = (res.json().reviewers as Array<{ id: string; projectId: string | null; fleet: boolean; busy: boolean }>)
+  assert.deepEqual(reviewers.map((r) => r.id).sort(), ['fleet-reviewer', 'proj-reviewer'], 'only role=reviewer agents are listed')
+  const fleet = reviewers.find((r) => r.id === 'fleet-reviewer')
+  const proj = reviewers.find((r) => r.id === 'proj-reviewer')
+  assert.equal(fleet?.fleet, true, 'the fleet reviewer is flagged fleet=true')
+  assert.equal(fleet?.projectId, null)
+  assert.equal(proj?.fleet, false)
+  assert.equal(proj?.projectId, 'dac')
 })
 
 test('agent detail and empty board read', async () => {
@@ -300,6 +329,50 @@ test('Hive P5.1: brain dispatch stops at the daily budget, and lifts when the ca
     payload: { agentId: 'personal', prompt: 'write one line' },
   })
   assert.equal(ok.statusCode, 200)
+})
+
+test('Fleet P5-7: the brain budget breaker is scoped per project, with the global value as fallback', async () => {
+  const { app, db, config, upstream } = boot()
+  // Two projects, each with its own brain budget; the global brain budget is unset (no fleet cap).
+  config.projects = {
+    pa: { id: 'pa', name: 'Program A', boardId: 'pa', boardUrl: null, giteaOrg: 'dev', programDir: '/p/pa', archived: false, brainDailyBudgetMicroUsd: 10_000_000, runnerDailyBudgetMicroUsd: null },
+    pb: { id: 'pb', name: 'Program B', boardId: 'pb', boardUrl: null, giteaOrg: 'dev', programDir: '/p/pb', archived: false, brainDailyBudgetMicroUsd: 1_000_000, runnerDailyBudgetMicroUsd: null },
+  }
+  config.agents['personal']!.projectId = 'pa'
+  config.agents['dev-b'] = agentWith({ id: 'dev-b', name: 'Dev B', workspacePath: tempDir('dev-b-ws'), projectId: 'pb' })
+
+  // The DB agent mirror carries the project ids the spend query joins on.
+  db.update(schema.agent).set({ projectId: 'pa' }).where(eq(schema.agent.id, 'personal')).run()
+  db.insert(schema.agent).values({ id: 'dev-b', name: 'Dev B', workspacePath: '/x', endpoint: 'A', preset: null, gitRemote: null, public: 0, projectId: 'pb', createdAt: 0 }).run()
+
+  const seed = (runId: string, agentId: string, cost: number): void => {
+    const now = Date.now()
+    db.insert(schema.run).values({ id: runId, agentId, chatId: null, sourceChatId: null, cronId: null, dshSessionId: null, trigger: 'brain', idempotencyKey: null, state: 'done', resultSummary: 'x', startedAt: now, endedAt: now, error: null, commitHash: null }).run()
+    db.insert(schema.usageRecord).values({ runId, provider: 'deepseek-official', model: 'deepseek-v4-pro', inputTokens: 1000, outputTokens: 100, cacheRead: null, cacheWrite: null, reasoningTokens: null, cost, peakCost: 0, at: now }).run()
+  }
+  // Project A already spent $9 (under its $10 cap); project B spent $1.50 (over its $1 cap).
+  seed('r-a', 'personal', 9_000_000)
+  seed('r-b', 'dev-b', 1_500_000)
+
+  const dispatchTo = (agentId: string) =>
+    app.inject({ method: 'POST', url: '/api/internal/dispatch', headers: authed(), payload: { agentId, prompt: 'write one line' } })
+
+  const allowed = await dispatchTo('personal')
+  assert.equal(allowed.statusCode, 200, 'project A is under its own cap')
+
+  const denied = await dispatchTo('dev-b')
+  assert.equal(denied.statusCode, 409)
+  assert.equal(denied.json().error, 'brain_budget_exhausted')
+  assert.match(denied.json().detail, /1\.50/, 'the denial names the project spend, not the fleet total')
+
+  // The global value is the fallback for a project without its own budget.
+  const pa = config.projects?.['pa']
+  if (pa) pa.brainDailyBudgetMicroUsd = null
+  config.brainDailyBudgetMicroUsd = 500_000 // a $0.50 global cap, project A has already spent $9
+  const fallbackDenied = await dispatchTo('personal')
+  assert.equal(fallbackDenied.statusCode, 409, 'a project with no own budget falls back to the global cap')
+
+  assert.equal(upstream.prompts.length, 1, 'only the one allowed dispatch reached the port')
 })
 
 test('Hive P5.3: internal prompt continues an existing chat, serialised per session', async () => {

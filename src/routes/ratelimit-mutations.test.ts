@@ -4,6 +4,7 @@ import Fastify from 'fastify'
 import rateLimit from '@fastify/rate-limit'
 import { registerNodesRoutes } from './nodes.js'
 import { registerProvisionRoutes } from './provision.js'
+import { NOOP_LIFECYCLE } from '../nodes/agent-lifecycle.js'
 import { registerInternalRoutes } from './internal.js'
 import { NodeSupervisor } from '../nodes/supervisor.js'
 import { openDb } from '../db/index.js'
@@ -89,7 +90,7 @@ const buildInternalApp = async (): Promise<ReturnType<typeof Fastify>> => {
   await app.register(rateLimit, { global: false })
   const config = configFor()
   const db = openDb(join(mkdtempSync(join(tmpdir(), 'rl-int-')), 'test.db')).db
-  registerInternalRoutes(app, config, db, new Map(), { reload: () => {}, nextRunAt: () => null, problemFor: () => null } as never)
+  registerInternalRoutes(app, config, db, new Map(), { reload: () => {}, nextRunAt: () => null, problemFor: () => null } as never, NOOP_LIFECYCLE)
   return app
 }
 

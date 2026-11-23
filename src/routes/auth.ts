@@ -22,7 +22,9 @@ export const makeCsrfHook = (secure: boolean): preHandlerHookHandler => async (r
   const method = request.method ?? 'GET'
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return
   const url = (request.url ?? '').split('?')[0] ?? ''
-  if (url === '/api/login' || url.startsWith('/api/internal/')) return
+  // Server-to-server callers carry no cookies at all: the brain API proves itself with a token and
+  // the hook endpoint with an HMAC over the raw body, so CSRF (a browser-cookie attack) cannot apply.
+  if (url === '/api/login' || url.startsWith('/api/internal/') || url.startsWith('/api/hooks/')) return
 
   const cookieToken = request.cookies[CSRF_COOKIE] ?? ''
   const hasSession = (request.cookies[COOKIE_NAME] ?? '') !== ''

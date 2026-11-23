@@ -18,15 +18,19 @@ const brand = brandInfo()
 /** An agent is only as healthy as the endpoint it runs on. */
 const agentHealth = (agent, endpoints) => {
   const ep = endpoints.find((e) => e.id === agent.endpoint)
+  // A sleeping (idle) worker is healthy by design: grey, never red, and its tooltip says "asleep".
+  if (ep !== undefined && ep.asleep) return 'muted'
   if (ep === undefined || !ep.reachable) return 'bad'
   if (ep.apiKeySet === false || ep.enabled === false) return 'warn'
   return 'ok'
 }
 
-const HEALTH_TITLE = { ok: t('side.healthOk'), warn: t('side.healthWarn'), bad: t('side.healthBad') }
+const HEALTH_TITLE = { ok: t('side.healthOk'), warn: t('side.healthWarn'), bad: t('side.healthBad'), muted: t('side.healthAsleep') }
 
 /** Endpoint health, independent of any agent. Same rule as agentHealth. */
 const endpointHealth = (ep) => {
+  // A sleeping (idle) node is healthy by design; it must not paint the sidebar red.
+  if (ep.asleep) return 'muted'
   if (!ep.reachable) return 'bad'
   if (ep.apiKeySet === false || ep.enabled === false) return 'warn'
   return 'ok'
@@ -52,7 +56,7 @@ const renderEndpointLines = (status) => {
         const health = endpointHealth(ep)
         // The apiproxy endpoint has no source for a session count (only the gateway's old /health did) -- when it is
         // unknown, show nothing rather than passing 0 off as a real number (2026-09-11).
-        const reach = ep.reachable ? (typeof ep.sessions === 'number' ? t('side.sessionsCount', { count: ep.sessions }) : '') : t('side.unreachable')
+        const reach = ep.asleep ? t('side.asleep') : ep.reachable ? (typeof ep.sessions === 'number' ? t('side.sessionsCount', { count: ep.sessions }) : '') : t('side.unreachable')
         const label = `${ep.id}${reach}${ep.apiKeySet === false ? t('side.keyUnverified') : ''}`
         const detail = ep.reachable ? '' : ` — ${ep.error ?? t('side.unknownError')}`
         return `<span class="endpoint-line" title="${esc(ep.url)}${esc(detail)}">
@@ -379,60 +383,93 @@ const treeAgents = (status) => status.agents.filter((agent) => agent.id !== 'bra
  */
 const agentNav = (status) => {
   const expanded = expandedSet()
-  return treeAgents(status)
-    .map((agent) => {
-      const health = agentHealth(agent, status.endpoints)
-      const chats = chatsByAgent.get(agent.id) ?? []
-      // Collapsed by default: only groups the user has expanded show their chats. An expanded group is never
-      // quietly collapsed by a redraw, even while it holds the open chat -- force-expanding it instead makes
-      // clicks look broken. Entering a chat page expands its group once (revealOpenChat).
-      const open = expanded.has(agent.id)
-      const busy = busyByAgent.get(agent.id) ?? null
-      const unfolded = chatsMoreSet().has(agent.id)
-      const shown = open ? (unfolded ? chats : chats.slice(0, CHATS_SHOWN)) : []
-      const rest = chats.length - shown.length
+  // Fleet P5-5: the tree is grouped by project -- fleet-level agents under a "global" group, then one
+  // group per project (its worker nodes + a board link). Agents without a known project fall into the
+  // global group, so a project deleted out from under an agent never strands it.
+  const projects = Array.isArray(status.projects) ? status.projects : []
+  const projectById = new Map(projects.map((p) => [p.id, p]))
+  const fleet = []
+  const byProject = new Map()
+  for (const agent of treeAgents(status)) {
+    const pid = agent.project ?? null
+    if (pid === null || projectById.get(pid) === undefined) fleet.push(agent)
+    else {
+      const list = byProject.get(pid) ?? []
+      list.push(agent)
+      byProject.set(pid, list)
+    }
+  }
 
-      return `<div class="tree-group${open ? ' open' : ''}" data-agent="${esc(agent.id)}">
-      <div class="tree-item">
-        <button class="tree-toggle" type="button" data-toggle="${esc(agent.id)}"
-                aria-expanded="${open}" title="${esc(agent.name)} · ${esc(agent.workspacePath)}">
-          <span class="chev">${icon('chev', 12)}</span>
-          <!-- Shown only in the collapsed rail, where the name is hidden and
-               agents have no icon of their own to tell them apart by. -->
-          <span class="rail-badge" aria-hidden="true">${esc([...agent.name][0] ?? '?')}</span>
-          <span class="label">${esc(agent.name)}</span>
-        </button>
-        ${busy !== null ? `<span class="dot busy" title="${esc(t('side.brain.busyTitle', { count: activeByAgent.get(agent.id) ?? 1 }))}"></span>` : ''}
-        ${agent.public ? `<span class="meta" title="${esc(t('side.agentPublic'))}">${icon('alert', 12)}</span>` : ''}
-        <!-- The row's action area: endpoint health first, then new chat last --
-             the "+" owns the far end of the row. (DAC v1.0.0: the dashboard entry point was removed.) -->
-        <!-- The dot is a button, because what it reports is not self-explanatory:
-             it is the *endpoint's* health, so agents sharing one DSH process all
-             go red together. Clicking says which endpoint and who else is on
-             it. -->
-        <button class="dot-btn ${health}" type="button" data-info="${esc(agent.id)}"
-                title="${esc(t('side.agentDetailTitle', { health: HEALTH_TITLE[health], name: agent.name }))}"
-                aria-label="${esc(t('side.agentDetail', { name: agent.name, health: HEALTH_TITLE[health] }))}">
-          ${icon('endpoint', 15)}
-          <span class="dot ${health}"></span>
-        </button>
-        <button class="tree-side" type="button" data-new="${esc(agent.id)}"
-                title="${esc(t('side.agentNewChat', { name: agent.name }))}" aria-label="${esc(t('side.agentNewChat', { name: agent.name }))}">
-          ${icon('add', 14)}
-        </button>
-      </div>
-      ${
-        open
-          ? `<div class="tree-children">
-        ${shown.map(chatRow).join('')}
-        ${rest > 0 ? `<button class="tree-child more" type="button" data-chat-more="${esc(agent.id)}">Show ${rest} more sessions</button>` : ''}
-        ${unfolded && chats.length > CHATS_SHOWN ? `<button class="tree-child more" type="button" data-chat-more="${esc(agent.id)}" data-less="1">Show less</button>` : ''}
-      </div>`
-          : ''
-      }
+  const renderAgent = (agent) => {
+    const health = agentHealth(agent, status.endpoints)
+    const chats = chatsByAgent.get(agent.id) ?? []
+    // Collapsed by default: only groups the user has expanded show their chats. An expanded group is never
+    // quietly collapsed by a redraw, even while it holds the open chat -- force-expanding it instead makes
+    // clicks look broken. Entering a chat page expands its group once (revealOpenChat).
+    const open = expanded.has(agent.id)
+    const busy = busyByAgent.get(agent.id) ?? null
+    const unfolded = chatsMoreSet().has(agent.id)
+    const shown = open ? (unfolded ? chats : chats.slice(0, CHATS_SHOWN)) : []
+    const rest = chats.length - shown.length
+
+    return `<div class="tree-group${open ? ' open' : ''}" data-agent="${esc(agent.id)}">
+    <div class="tree-item">
+      <button class="tree-toggle" type="button" data-toggle="${esc(agent.id)}"
+              aria-expanded="${open}" title="${esc(agent.name)} · ${esc(agent.workspacePath)}">
+        <span class="chev">${icon('chev', 12)}</span>
+        <!-- Shown only in the collapsed rail, where the name is hidden and
+             agents have no icon of their own to tell them apart by. -->
+        <span class="rail-badge" aria-hidden="true">${esc([...agent.name][0] ?? '?')}</span>
+        <span class="label">${esc(agent.name)}</span>
+      </button>
+      ${busy !== null ? `<span class="dot busy" title="${esc(t('side.brain.busyTitle', { count: activeByAgent.get(agent.id) ?? 1 }))}"></span>` : ''}
+      ${agent.public ? `<span class="meta" title="${esc(t('side.agentPublic'))}">${icon('alert', 12)}</span>` : ''}
+      <!-- The row's action area: endpoint health first, then new chat last --
+           the "+" owns the far end of the row. (DAC v1.0.0: the dashboard entry point was removed.) -->
+      <!-- The dot is a button, because what it reports is not self-explanatory:
+           it is the *endpoint's* health, so agents sharing one DSH process all
+           go red together. Clicking says which endpoint and who else is on
+           it. -->
+      <button class="dot-btn ${health}" type="button" data-info="${esc(agent.id)}"
+              title="${esc(t('side.agentDetailTitle', { health: HEALTH_TITLE[health], name: agent.name }))}"
+              aria-label="${esc(t('side.agentDetail', { name: agent.name, health: HEALTH_TITLE[health] }))}">
+        ${icon('endpoint', 15)}
+        <span class="dot ${health}"></span>
+      </button>
+      <button class="tree-side" type="button" data-new="${esc(agent.id)}"
+              title="${esc(t('side.agentNewChat', { name: agent.name }))}" aria-label="${esc(t('side.agentNewChat', { name: agent.name }))}">
+        ${icon('add', 14)}
+      </button>
+    </div>
+    ${
+      open
+        ? `<div class="tree-children">
+      ${shown.map(chatRow).join('')}
+      ${rest > 0 ? `<button class="tree-child more" type="button" data-chat-more="${esc(agent.id)}">Show ${rest} more sessions</button>` : ''}
+      ${unfolded && chats.length > CHATS_SHOWN ? `<button class="tree-child more" type="button" data-chat-more="${esc(agent.id)}" data-less="1">Show less</button>` : ''}
     </div>`
-    })
-    .join('')
+        : ''
+    }
+  </div>`
+  }
+
+  const sections = []
+  const section = (agents, head) => {
+    if (agents.length === 0) return
+    sections.push(`<div class="tree-section">${head}${agents.map(renderAgent).join('')}</div>`)
+  }
+
+  section(fleet, `<div class="tree-section-head"><span class="tree-section-name">${esc(t('side.projectGlobal'))}</span></div>`)
+  for (const pid of [...byProject.keys()].sort()) {
+    const project = projectById.get(pid)
+    const name = project?.name ?? pid
+    const board =
+      project?.boardUrl !== undefined && project.boardUrl !== null && project.boardUrl !== ''
+        ? `<a class="tree-section-board" href="${esc(project.boardUrl)}" target="_blank" rel="noopener" title="${esc(t('side.projectBoardTitle', { name }))}">${esc(t('side.projectBoard'))}</a>`
+        : ''
+    section(byProject.get(pid), `<div class="tree-section-head"><span class="tree-section-name">${esc(name)}</span>${board}</div>`)
+  }
+  return sections.join('')
 }
 
 /**
@@ -904,7 +941,8 @@ const RUN_STATE = { done: 'ok', failed: 'bad', running: 'warn', missed: 'warn', 
 
 const panelBody = (data) => {
   const { agent, endpoint, sharedWith, month, runs, chats } = data
-  const health = endpoint.reachable ? (endpoint.apiKeySet === false || endpoint.enabled === false ? 'warn' : 'ok') : 'bad'
+  // A sleeping (idle) worker is healthy by design: grey dot, "asleep", not a red error.
+  const health = endpoint.asleep ? 'muted' : endpoint.reachable ? (endpoint.apiKeySet === false || endpoint.enabled === false ? 'warn' : 'ok') : 'bad'
   const usd = month.costMicroUsd / 1e6
   const cost = `${month.unpriced > 0 ? '≥' : ''}$${usd < 1 ? usd.toFixed(4) : usd.toFixed(2)}`
 
@@ -912,9 +950,11 @@ const panelBody = (data) => {
     kv(t('panel.endpoint'), `<span class="dot ${health}"></span> ${esc(endpoint.id)} · <code>${esc(endpoint.url)}</code>`),
     kv(
       t('panel.endpointStatus'),
-      endpoint.reachable
-        ? `${esc(t('panel.reachable'))}${typeof endpoint.sessions === 'number' ? esc(t('panel.reachableSessions', { count: endpoint.sessions })) : ''}${endpoint.apiKeySet === false ? t('panel.keyNotSet') : ''}`
-        : `<span class="error">${esc(t('panel.unreachable', { reason: endpoint.error ?? t('panel.unknownReason') }))}</span>`,
+      endpoint.asleep
+        ? `<span class="muted">${esc(t('panel.asleep'))}</span>`
+        : endpoint.reachable
+          ? `${esc(t('panel.reachable'))}${typeof endpoint.sessions === 'number' ? esc(t('panel.reachableSessions', { count: endpoint.sessions })) : ''}${endpoint.apiKeySet === false ? t('panel.keyNotSet') : ''}`
+          : `<span class="error">${esc(t('panel.unreachable', { reason: endpoint.error ?? t('panel.unknownReason') }))}</span>`,
     ),
     // Container form: the image tag is the truth about a node's DSH version, shown ahead of the version row.
     ...(typeof endpoint.image === 'string' && endpoint.image !== ''
@@ -1113,6 +1153,9 @@ const navLinkHtml = (item) => `<a class="side-link"${item.id === undefined ? '' 
     </a>`
 
 const PRIMARY_NAV = [
+  // Fleet P5-5: projects lead the rail now -- the sidebar groups the agent tree by project, and this
+  // page is where projects are created and their teams managed.
+  { href: '/projects', nav: 'projects', icon: 'folder', label: t('nav.projects'), hint: null },
   { href: '/nodes', nav: 'nodes', icon: 'server', label: t('nav.nodes'), hint: 'nodes-hint', id: 'nodes-link' },
   { href: '/runs', nav: 'runs', icon: 'history', label: t('nav.runs'), hint: null },
   // The outward face sits in the primary nav: a customer-facing service is a first-class thing, not a

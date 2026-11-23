@@ -6,6 +6,7 @@ import type { Db } from '../db/index.js'
 import { schema } from '../db/index.js'
 import type { SessionDriver } from '../session-driver/port.js'
 import { activeRunCount, runAgent, runningRunId } from '../runner.js'
+import { SSE_HEADERS, SSE_PING, safeWrite, sseFrame } from '../sse.js'
 
 const runBody = z.object({
   prompt: z.string().min(1, 'a prompt is required').max(20_000),
@@ -127,6 +128,121 @@ export const registerRunRoutes = (
   // the brain cannot see the global picture from inside itself, so the nodes page is its rear-view mirror.
   // Fleet UI wrap-up A: upgraded to filtered pagination (the data source for the tasks page) -- agent_id/state/before
   // cursor + next (before = the startedAt of the last row on the previous page).
+  /**
+   * Fleet R11: live frames of a background run.
+   *
+   * The run is executing on the node, so the stream subscribes to that node session directly and
+   * forwards frames as they arrive; a small poll on the run row sends the terminal state and closes.
+   * Read-only like the transcript: no prompt is sent through this route.
+   */
+  app.get<{ Params: { id: string } }>(
+    '/api/runs/:id/stream',
+    { preHandler: requireUser },
+    async (request, reply) => {
+      const row = db.select().from(schema.run).where(eq(schema.run.id, request.params.id)).all()[0]
+      if (row === undefined) return reply.code(404).send({ error: 'unknown_run' })
+      if (row.dshSessionId === null) {
+        return reply.code(404).send({ error: 'no_session', detail: 'this run never reached a node session' })
+      }
+      const agent = config.agents[row.agentId]
+      if (agent === undefined) return reply.code(404).send({ error: 'unknown_agent' })
+      const upstream = upstreamClients.get(agent.endpoint)
+      if (upstream === undefined) return reply.code(503).send({ error: 'endpoint_not_connected' })
+
+      reply.hijack()
+      reply.raw.writeHead(200, SSE_HEADERS)
+      const sessionId = row.dshSessionId
+      const write = (payload: unknown): boolean => safeWrite(reply.raw, sseFrame(payload))
+
+      write({ kind: 'hello', runId: row.id, agentId: row.agentId, sessionId, state: row.state, at: Date.now() })
+
+      // Subscribe before the first poll: frames that arrive during the handshake must not be lost.
+      const unsubscribe = upstream.subscribe(sessionId, (_sid, frame) => {
+        write(frame)
+      })
+
+      let closed = false
+      const finish = (state: string): void => {
+        if (closed) return
+        closed = true
+        write({ kind: 'done', state })
+        clearInterval(heartbeat)
+        clearInterval(poll)
+        try {
+          unsubscribe()
+        } catch {
+          // The node may already be gone; nothing to release.
+        }
+        try {
+          reply.raw.end()
+        } catch {
+          // Already closed by the peer.
+        }
+      }
+
+      // Phones and proxies reap idle sockets; a comment line keeps it alive without polluting the log.
+      const heartbeat = setInterval(() => {
+        if (!safeWrite(reply.raw, SSE_PING)) finish('closed')
+      }, 25_000)
+
+      // The run row is the authority on "is it still running": the node does not tell us it ended.
+      const poll = setInterval(() => {
+        const current = db.select().from(schema.run).where(eq(schema.run.id, row.id)).all()[0]
+        const state = current?.state ?? 'unknown'
+        if (state !== 'running' && state !== 'pending') finish(state)
+      }, 3000)
+
+      request.raw.on('close', () => finish('client_closed'))
+    },
+  )
+
+  /**
+   * Fleet R11: the AI interaction behind one background run.
+   *
+   * Dispatch, cron and hook runs carry a DSH session id but no chat row, so until now the only
+   * trace of "what the agent actually did" was a one-line summary. This reads the node's own
+   * history for that session and hands it back verbatim -- read-only, no scheduling involved.
+   */
+  app.get<{ Params: { id: string } }>(
+    '/api/runs/:id/transcript',
+    { preHandler: requireUser },
+    async (request, reply) => {
+      const row = db.select().from(schema.run).where(eq(schema.run.id, request.params.id)).all()[0]
+      if (row === undefined) return reply.code(404).send({ error: 'unknown_run' })
+      if (row.dshSessionId === null) {
+        return reply.code(404).send({ error: 'no_session', detail: 'this run never reached a node session' })
+      }
+      const agent = config.agents[row.agentId]
+      if (agent === undefined) return reply.code(404).send({ error: 'unknown_agent' })
+      const upstream = upstreamClients.get(agent.endpoint)
+      if (upstream === undefined) return reply.code(503).send({ error: 'endpoint_not_connected' })
+
+      try {
+        const history = await upstream.history(row.dshSessionId)
+        return reply.header('cache-control', 'no-store').send({
+          runId: row.id,
+          agentId: row.agentId,
+          agentName: agent.name,
+          trigger: row.trigger,
+          state: row.state,
+          startedAt: row.startedAt,
+          endedAt: row.endedAt,
+          sessionId: history.sessionId,
+          sessionState: history.sessionState,
+          title: history.title,
+          events: history.events,
+          goal: history.goal,
+        })
+      } catch (error) {
+        // A node restart or session eviction is normal wear, not a bug: say so instead of 500.
+        return reply.code(410).send({
+          error: 'session_unavailable',
+          detail: error instanceof Error ? error.message : String(error),
+        })
+      }
+    },
+  )
+
   app.get<{ Querystring: { limit?: string; agent_id?: string; state?: string; before?: string } }>(
     '/api/runs',
     { preHandler: requireUser },
@@ -161,6 +277,8 @@ export const registerRunRoutes = (
           error: r.error,
           sourceChatId: r.sourceChatId,
           conflict: r.conflict,
+          /** Fleet R11: the run reached a node session, so its transcript can be opened. */
+          hasTranscript: r.dshSessionId !== null,
           startedAt: r.startedAt,
           endedAt: r.endedAt,
         })),

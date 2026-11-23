@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stringify } from 'yaml'
-import { loadConfig } from './config.js'
+import { brainBudgetForProject, isFleetReviewer, loadConfig, reviewers, runnerBudgetForProject } from './config.js'
 
 // dotenv does not override existing vars, so a test-local secret wins over any
 // real .env the repo may have.
@@ -425,8 +425,8 @@ test('P0 regression: loadConfig migrates an old config automatically -- the migr
     const file = join(dir, 'config.yaml')
     writeFileSync(file, stringify(baseConfig()), 'utf8')
     const cfg = loadConfig(file)
-    assert.ok(cfg.warnings.some((w) => w.includes('migrated from version 0 to 1')), 'the migration note enters config.warnings (visible in the boot log)')
-    assert.match(readFileSync(file, 'utf8'), /config_version: 1/, 'the version stamp is written back')
+    assert.ok(cfg.warnings.some((w) => w.includes('migrated from version 0 to 4')), 'the migration note enters config.warnings (visible in the boot log)')
+    assert.match(readFileSync(file, 'utf8'), /config_version: 4/, 'the version stamp is written back')
     assert.ok(existsSync(`${file}.pre-mig.bak`), 'the original file is backed up')
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -435,6 +435,198 @@ test('P0 regression: loadConfig migrates an old config automatically -- the migr
 
 test('P0 regression: a future-version config fails loud (the config comes from a newer manager, and guessing is refused)', () => {
   assert.throws(() => loadFrom(baseConfig({ config_version: 99 })), /newer than the supported/)
+})
+
+test('Fleet P2: the projects section parses (snake_case -> camelCase) and an empty section is the default', () => {
+  const cfg = loadFrom(baseConfig({
+    projects: {
+      dac: {
+        name: 'dac-workspace',
+        board_id: 'dac',
+        gitea_org: 'dev',
+        program_dir: '/srv/fleet/programs/dac-workspace',
+        archived: true,
+      },
+    },
+  }))
+  assert.deepEqual(cfg.projects, {
+    dac: {
+      id: 'dac',
+      name: 'dac-workspace',
+      boardId: 'dac',
+      boardUrl: null,
+      giteaOrg: 'dev',
+      programDir: '/srv/fleet/programs/dac-workspace',
+      archived: true,
+      brainDailyBudgetMicroUsd: null,
+      runnerDailyBudgetMicroUsd: null,
+    },
+  })
+
+  const empty = loadFrom(baseConfig())
+  assert.deepEqual(empty.projects, {}, 'no projects section = an empty registry')
+})
+
+test('Fleet P5-7: per-project budgets resolve in micro-USD and fall back to the global values', () => {
+  const cfg = loadFrom(baseConfig({
+    brain: { daily_budget_usd: 1.0 },
+    runner: { daily_budget_usd: 2.0 },
+    projects: {
+      dac: {
+        name: 'dac-workspace',
+        board_id: 'dac',
+        gitea_org: 'dev',
+        program_dir: '/srv/fleet/programs/dac-workspace',
+        brain_daily_budget_usd: 3.0,
+        runner_daily_budget_usd: 4.0,
+      },
+      bare: {
+        name: 'bare',
+        board_id: 'bare',
+        gitea_org: 'dev',
+        program_dir: '/srv/fleet/programs/bare',
+      },
+    },
+  }))
+
+  assert.equal(cfg.projects?.['dac']?.brainDailyBudgetMicroUsd, 3_000_000, '3.0 USD resolves to micro-USD')
+  assert.equal(cfg.projects?.['dac']?.runnerDailyBudgetMicroUsd, 4_000_000)
+  assert.equal(cfg.projects?.['bare']?.brainDailyBudgetMicroUsd, null, 'no project budget = fall back to the global value')
+  assert.equal(cfg.projects?.['bare']?.runnerDailyBudgetMicroUsd, null)
+
+  // The effective budget: a project override wins, else the global value, else null (no cap).
+  assert.equal(brainBudgetForProject(cfg, 'dac'), 3_000_000)
+  assert.equal(brainBudgetForProject(cfg, 'bare'), 1_000_000)
+  assert.equal(brainBudgetForProject(cfg, null), 1_000_000, 'a fleet-level agent uses the global value')
+  assert.equal(runnerBudgetForProject(cfg, 'dac'), 4_000_000)
+  assert.equal(runnerBudgetForProject(cfg, 'bare'), 2_000_000)
+  assert.equal(runnerBudgetForProject(cfg, null), 2_000_000)
+})
+
+test('Fleet P5-9: a reviewer with no project_id is the fleet-level review agent', () => {
+  const cfg = loadFrom(baseConfig({
+    endpoints: {
+      A: { url: 'http://127.0.0.1:3080', driver: 'apiproxy' },
+      B: { url: 'http://127.0.0.1:3081', driver: 'apiproxy' },
+      C: { url: 'http://127.0.0.1:3082', driver: 'apiproxy' },
+    },
+    projects: {
+      dac: { name: 'dac-workspace', board_id: 'dac', gitea_org: 'dev', program_dir: '/srv/fleet/programs/dac-workspace' },
+    },
+    agents: {
+      fleet_reviewer: { name: 'Fleet Reviewer', endpoint: 'A', workspace: '.', role: 'reviewer' },
+      project_reviewer: { name: 'Project Reviewer', endpoint: 'B', workspace: '.', role: 'reviewer', project_id: 'dac' },
+      dev: { name: 'Dev', endpoint: 'C', workspace: '.', role: 'dev', project_id: 'dac' },
+    },
+  }))
+
+  // `role: reviewer` without `project_id` resolves to role=reviewer + projectId=null (fleet-level).
+  const fleet = cfg.agents['fleet_reviewer']
+  assert.ok(fleet, 'fleet reviewer resolves')
+  assert.equal(fleet.role, 'reviewer')
+  assert.equal(fleet.projectId, null)
+  assert.equal(isFleetReviewer(fleet), true, 'reviewer with no project = fleet-level review agent')
+
+  const projectReviewer = cfg.agents['project_reviewer']
+  assert.ok(projectReviewer, 'project reviewer resolves')
+  assert.equal(projectReviewer.role, 'reviewer')
+  assert.equal(projectReviewer.projectId, 'dac')
+  assert.equal(isFleetReviewer(projectReviewer), false, 'a project reviewer is not fleet-level')
+
+  // A non-reviewer is never a fleet reviewer, even when it has no project.
+  const dev = cfg.agents['dev']
+  assert.ok(dev, 'dev resolves')
+  assert.equal(isFleetReviewer(dev), false)
+
+  // The reviewer roster includes both, so the duty-call can fall back to the fleet reviewer.
+  assert.deepEqual(
+    reviewers(cfg).map((a) => a.id).sort(),
+    ['fleet_reviewer', 'project_reviewer'],
+  )
+})
+
+test('Fleet P2: agent.project_id resolves to the project id, and is null (fleet-level) when absent', () => {
+  const cfg = loadFrom(baseConfig({
+    projects: {
+      dac: { name: 'dac-workspace', board_id: 'dac', gitea_org: 'dev', program_dir: '/srv/fleet/programs/dac-workspace' },
+    },
+    agents: {
+      personal: { name: 'Personal', endpoint: 'A', workspace: '.', project_id: 'dac' },
+    },
+  }))
+  assert.equal(cfg.agents['personal']?.projectId, 'dac')
+
+  const fleet = loadFrom(baseConfig())
+  assert.equal(fleet.agents['personal']?.projectId, null, 'an agent without project_id is fleet-level')
+})
+
+test('Fleet P2: an agent referencing an unknown project fails loud (a typo must not silently strand the agent)', () => {
+  assert.throws(
+    () => loadFrom(baseConfig({
+      agents: { personal: { name: 'Personal', endpoint: 'A', workspace: '.', project_id: 'ghost' } },
+    })),
+    /unknown project "ghost"/,
+  )
+})
+
+test('Fleet P2: a misspelled project field fails loud (strict, like services)', () => {
+  assert.throws(
+    () => loadFrom(baseConfig({
+      projects: { dac: { name: 'x', board_id: 'dac', gitea_org: 'dev', program_dir: '/p', gitea_orgz: 'typo' } },
+    })),
+    /projects/,
+  )
+})
+
+test('Fleet P5-2: the templates section resolves -- the built-in "three-piece" is always present, custom templates merge, and a missing role defaults to zero', () => {
+  const cfg = loadFrom(baseConfig({
+    templates: {
+      'dev-only': { roles: { dev: 2 } },
+    },
+  }))
+  assert.deepEqual(cfg.templates, {
+    'two-piece': { id: 'two-piece', roles: { brain: 1, dev: 1, reviewer: 0 } },
+    'three-piece': { id: 'three-piece', roles: { brain: 1, dev: 1, reviewer: 1 } },
+    content: { id: 'content', roles: { brain: 1, dev: 2, reviewer: 1 } },
+    'dev-only': { id: 'dev-only', roles: { brain: 0, dev: 2, reviewer: 0 } },
+  })
+
+  const empty = loadFrom(baseConfig())
+  assert.deepEqual(empty.templates, {
+    'two-piece': { id: 'two-piece', roles: { brain: 1, dev: 1, reviewer: 0 } },
+    'three-piece': { id: 'three-piece', roles: { brain: 1, dev: 1, reviewer: 1 } },
+    content: { id: 'content', roles: { brain: 1, dev: 2, reviewer: 1 } },
+  }, 'no templates section = the three built-ins (R6)')
+})
+
+test('Fleet P5-2: a custom template with a built-in id overrides it (an explicit customization)', () => {
+  const cfg = loadFrom(baseConfig({
+    templates: { 'three-piece': { roles: { brain: 1, dev: 3, reviewer: 0 } } },
+  }))
+  assert.deepEqual(cfg.templates?.['three-piece']?.roles, { brain: 1, dev: 3, reviewer: 0 })
+})
+
+test('Fleet P5-2: an unknown team role fails loud (spawning an unknown agent type must not be a silent no-op)', () => {
+  assert.throws(
+    () => loadFrom(baseConfig({ templates: { x: { roles: { ops: 1 } } } })),
+    /unknown team role/,
+  )
+})
+
+test('Fleet P5-2: a negative or fractional role count fails loud (quantity must be a whole number >= 0)', () => {
+  assert.throws(() => loadFrom(baseConfig({ templates: { x: { roles: { dev: -1 } } } })), /expected number to be >=0/)
+  assert.throws(() => loadFrom(baseConfig({ templates: { x: { roles: { dev: 1.5 } } } })), /expected int/)
+})
+
+test('Fleet P5-2: a template with no roles fails loud (a team template needs at least one role)', () => {
+  assert.throws(() => loadFrom(baseConfig({ templates: { x: { roles: {} } } })), /at least one role/)
+})
+
+test('Fleet P5-2: a misspelled template field fails loud (strict, like projects)', () => {
+  assert.throws(
+    () => loadFrom(baseConfig({ templates: { x: { rolez: { dev: 1 } } } })),
+    /templates/,
+  )
 })
 
 /**

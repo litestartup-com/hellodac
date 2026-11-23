@@ -65,6 +65,29 @@ const MIGRATIONS: readonly string[][] = [
        last_run_at INTEGER
      )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS cron_agent_name ON cron(agent_id, name)`,
+    `CREATE TABLE IF NOT EXISTS pulse_event (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project TEXT NOT NULL,
+      board_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      ref TEXT NOT NULL DEFAULT '',
+      op_seq INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      consumed_at INTEGER
+    )`,
+    `CREATE TABLE IF NOT EXISTS card_attempt (
+      card_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_outcome TEXT,
+      backoff_until INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (card_id, agent_id)
+    )`,
+    `CREATE TABLE IF NOT EXISTS pulse_state (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    )`,
     `CREATE TABLE IF NOT EXISTS run (
        id TEXT PRIMARY KEY,
        agent_id TEXT NOT NULL REFERENCES agent(id) ON DELETE CASCADE,
@@ -373,6 +396,104 @@ const MIGRATIONS: readonly string[][] = [
        resolved_at INTEGER
      )`,
     `CREATE INDEX IF NOT EXISTS approval_queue_run ON approval_queue(run_id)`,
+  ],
+  // 25 -- Fleet P2: the project entity. A project = one program (one board, one Gitea org, one directory,
+  // GLOSSARY §1). agent.project_id is nullable = fleet-level (no project). The `project` table is a mirror
+  // of the `projects:` config section, exactly like `agent` mirrors `agents:`; agent.project_id is mirrored
+  // from `agents.<id>.project_id` (the single source of truth). The pilot backfill (the three fleet agents
+  // move into project "dac") is done by the config migration 1→2 (src/config/migrations.ts), not here: the
+  // mirror overwrites agent.project_id on every reconcile, so a DB-only backfill would be silently undone.
+  [
+    `CREATE TABLE IF NOT EXISTS project (
+       id TEXT PRIMARY KEY,
+       name TEXT NOT NULL,
+       board_id TEXT NOT NULL,
+       gitea_org TEXT NOT NULL,
+       program_dir TEXT NOT NULL,
+       archived INTEGER NOT NULL DEFAULT 0
+     )`,
+    `ALTER TABLE agent ADD COLUMN project_id TEXT`,
+    `CREATE INDEX IF NOT EXISTS agent_project ON agent(project_id)`,
+  ],
+  // 26 -- Fleet P5-2: the team template entity. A template = how many agents of each role a project
+  // team needs (the built-in "three-piece" plus custom templates). Mirrored from the `templates:`
+  // config section, exactly like `project` mirrors `projects:`; roles is a JSON map role -> count.
+  [
+    `CREATE TABLE IF NOT EXISTS team_template (
+       id TEXT PRIMARY KEY,
+       roles TEXT NOT NULL
+     )`,
+  ],
+  // 27 -- Fleet P5-4: the team role an agent plays in its project (brain/dev/reviewer). NULL = fleet-
+  // level (no role). Mirrored from `agents.<id>.role` (the single source of truth) the same way
+  // project_id is; a spawned project agent carries its template role, a hand-written agent has none.
+  [
+    `ALTER TABLE agent ADD COLUMN role TEXT`,
+  ],
+  // 28 -- Fleet P5-7: partition the approval queue by project. Rows carry the agent's project_id so a
+  // project's reviewer sees only its own pending prompts; NULL = fleet-level (no project).
+  [
+    `ALTER TABLE approval_queue ADD COLUMN project_id TEXT`,
+    `CREATE INDEX IF NOT EXISTS approval_queue_project ON approval_queue(project_id)`,
+  ],
+  // 23 -- Fleet R3: a cron row may target a role (+ optional project) instead of one fixed
+  // agent, so the schedule survives adding or replacing a node. agent_id keeps the historically
+  // resolved id; the selector columns drive the fire-time resolution.
+  [
+    `ALTER TABLE cron ADD COLUMN target_role TEXT`,
+    `ALTER TABLE cron ADD COLUMN target_project TEXT`,
+  ],
+  // 24 -- Fleet R4: inbound hook deliveries (idempotency gate for webhook retries).
+  [
+    `CREATE TABLE IF NOT EXISTS hook_delivery (hook_id TEXT NOT NULL, delivery TEXT NOT NULL, received_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (hook_id, delivery))`,
+  ],
+  // 25 -- Fleet R11-C: a run records the card it works on and, when it continues a previous
+  // attempt's session, which run it reused.
+  [
+    `ALTER TABLE run ADD COLUMN card_id TEXT`,
+    `ALTER TABLE run ADD COLUMN reuse_of TEXT`,
+  ],
+
+  // migration: pulse v3 event tables (PLAN-20261121-01)
+  [
+    `CREATE TABLE IF NOT EXISTS pulse_event (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project TEXT NOT NULL,
+      board_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      ref TEXT NOT NULL DEFAULT '',
+      op_seq INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      consumed_at INTEGER
+    )`,
+    `CREATE INDEX IF NOT EXISTS pulse_event_pending ON pulse_event(consumed_at, created_at)`,
+    `CREATE TABLE IF NOT EXISTS card_attempt (
+      card_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_outcome TEXT,
+      backoff_until INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (card_id, agent_id)
+    )`,
+    `CREATE TABLE IF NOT EXISTS pulse_state (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    )`,
+  ],
+
+  // migration: notification outbox (P8)
+  [
+    `CREATE TABLE IF NOT EXISTS notification_outbox (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project TEXT NOT NULL,
+      card_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      message TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      sent_at INTEGER
+    )`,
+    `CREATE INDEX IF NOT EXISTS notification_outbox_pending ON notification_outbox(sent_at, created_at)`,
   ],
 ]
 

@@ -12,7 +12,7 @@ import { stringify } from 'yaml'
 import { loadConfig } from '../config.js'
 import { openDb, schema } from '../db/index.js'
 import type { NodeSupervisor } from '../nodes/supervisor.js'
-import { convergeAgentCommands, convergeNodes, convergeRuns, mirrorAgentRow, mirrorAgents, startPeriodicReconcile } from './index.js'
+import { convergeAgentCommands, convergeNodes, convergeRuns, mirrorAgentRow, mirrorAgents, mirrorProjects, mirrorTeamTemplates, startPeriodicReconcile } from './index.js'
 import { FLEET_FILE } from '../workspace/fleet-doc.js'
 // Debt C3: temp directories converge into test-harness (makeDb leaves no agent row, openDb opens bare).
 import { tempDir } from '../test-harness.js'
@@ -70,6 +70,89 @@ test('mirrorAgentRow: a second call with the same id is an update, no duplicate 
   assert.equal(mirrorAgentRow(db, { ...agent, name: 'P2' }), 'updated')
   assert.equal(db.select().from(schema.agent).all().length, 1)
   assert.equal(db.select().from(schema.agent).all()[0]?.name, 'P2')
+})
+
+test('Fleet P2: mirrorProjects insert / update / delete are driven by the config, and agent.project_id mirrors', () => {
+  const db = makeDb()
+  const withProjects = (projects: Record<string, unknown>, agentProjectId: string | null = 'dac') => {
+    const dir = mkdtempSync(join(tmpdir(), 'reconcile-projects-'))
+    const file = join(dir, 'config.yaml')
+    writeFileSync(file, stringify({
+      config_version: 4,
+      listen: { host: '127.0.0.1', port: 8080 },
+      endpoints: { A: { url: 'http://127.0.0.1:3080', driver: 'apiproxy' } },
+      agents: { personal: { name: 'Personal', endpoint: 'A', workspace: '.', ...(agentProjectId === null ? {} : { project_id: agentProjectId }) } },
+      projects,
+    }), 'utf8')
+    try {
+      return loadConfig(file)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  const dac = { name: 'dac-workspace', board_id: 'dac', gitea_org: 'dev', program_dir: '/srv/fleet/programs/dac-workspace', archived: false }
+
+  // Insert + agent.project_id mirror
+  const cfg = withProjects({ dac })
+  assert.deepEqual(mirrorProjects(db, cfg), { inserted: 1, updated: 0, deleted: 0 })
+  assert.deepEqual(mirrorAgents(db, cfg), { inserted: 1, updated: 0, deleted: 0 })
+  let projectRow = db.select().from(schema.project).all()
+  assert.deepEqual(projectRow.map((r) => ({ id: r.id, archived: r.archived })), [{ id: 'dac', archived: 0 }])
+  assert.equal(db.select().from(schema.agent).all()[0]?.projectId, 'dac', 'agent.project_id mirrors the config')
+
+  // Update (archived flips)
+  assert.deepEqual(mirrorProjects(db, withProjects({ dac: { ...dac, archived: true } })), { inserted: 0, updated: 1, deleted: 0 })
+  projectRow = db.select().from(schema.project).all()
+  assert.equal(projectRow[0]?.archived, 1, 'archived mirrors as 1')
+
+  // Removing a project deletes the row (same source-of-truth semantics); the agent's reference goes fleet-level too.
+  assert.deepEqual(mirrorProjects(db, withProjects({}, null)), { inserted: 0, updated: 0, deleted: 1 })
+  assert.equal(db.select().from(schema.project).all().length, 0, 'a project removed from config is deleted from the mirror')
+  const fleetCfg = withProjects({}, null)
+  assert.deepEqual(mirrorAgents(db, fleetCfg), { inserted: 0, updated: 1, deleted: 0 })
+  assert.equal(db.select().from(schema.agent).all()[0]?.projectId, null, 'agent.project_id clears to null when the project reference is removed')
+})
+
+test('Fleet P5-2: mirrorTeamTemplates insert / update / delete are driven by the config (built-in + custom)', () => {
+  const db = makeDb()
+  const withTemplates = (templates: Record<string, unknown>): ReturnType<typeof loadConfig> => {
+    const dir = mkdtempSync(join(tmpdir(), 'reconcile-templates-'))
+    const file = join(dir, 'config.yaml')
+    writeFileSync(file, stringify({
+      config_version: 4,
+      listen: { host: '127.0.0.1', port: 8080 },
+      endpoints: { A: { url: 'http://127.0.0.1:3080', driver: 'apiproxy' } },
+      agents: { personal: { name: 'Personal', endpoint: 'A', workspace: '.' } },
+      templates,
+    }), 'utf8')
+    try {
+      return loadConfig(file)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  // Insert: the built-in three-piece is always resolved, plus the one custom template.
+  const cfg = withTemplates({ 'dev-heavy': { roles: { dev: 2 } } })
+  assert.deepEqual(mirrorTeamTemplates(db, cfg), { inserted: 4, updated: 0, deleted: 0 })
+  let rows = db.select().from(schema.teamTemplate).all().sort((a, b) => a.id.localeCompare(b.id))
+  assert.deepEqual(rows.map((r) => r.id), ['content', 'dev-heavy', 'three-piece', 'two-piece'])
+  assert.equal(JSON.parse(rows.find((r) => r.id === 'dev-heavy')?.roles ?? '{}').dev, 2)
+
+  // Update: changing the custom template's roles rewrites its row (missing roles default to 0).
+  // Every row is rewritten when the mirror runs (the write is unconditional), so all four count as
+  // updated; what matters is that the changed template carries the new roles.
+  assert.deepEqual(mirrorTeamTemplates(db, withTemplates({ 'dev-heavy': { roles: { brain: 1, dev: 3 } } })), {
+    inserted: 0,
+    updated: 4,
+    deleted: 0,
+  })
+  rows = db.select().from(schema.teamTemplate).all()
+  assert.deepEqual(JSON.parse(rows.find((r) => r.id === 'dev-heavy')?.roles ?? '{}'), { brain: 1, dev: 3, reviewer: 0 })
+
+  // Delete: removing the custom template deletes its row; the built-in three-piece survives.
+  assert.deepEqual(mirrorTeamTemplates(db, withTemplates({})), { inserted: 0, updated: 3, deleted: 1 })
+  assert.deepEqual(db.select().from(schema.teamTemplate).all().map((r) => r.id).sort(), ['content', 'three-piece', 'two-piece'])
 })
 
 test('convergeRuns: pending/running rows left by the previous process converge to failed', () => {

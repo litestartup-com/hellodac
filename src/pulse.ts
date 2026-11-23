@@ -1,0 +1,140 @@
+/**
+ * Fleet P1 — self-serve pulses.
+ *
+ * The architecture note (hive/plans/plan-worker-session-architecture.md) turns the fleet from
+ * "the manager dispatches work" into "each agent wakes up and claims its own work": the manager only
+ * supervises. That needs a pulse: a cron row per (project, role) that wakes the agent with a short,
+ * generic instruction, derived from the projects in the config.
+ *
+ * Two constraints shape the implementation:
+ *  - `cron.agent_id` has a foreign key to `agent(id)`, so a row must name a real agent even though the
+ *    scheduler re-resolves the role at fire time (R3). We resolve one at creation time and keep the
+ *    selector too, so a replacement node is picked up on the next fire.
+ *  - Jitter: ten projects waking on the same minute would stampede the board and the model endpoint.
+ *    The minute offset is derived from the project id, so it is stable across restarts.
+ */
+import { eq } from 'drizzle-orm'
+import type { AppConfig } from './config.js'
+import type { Db } from './db/index.js'
+import { schema } from './db/index.js'
+import { isTargetFailure, resolveDispatchTarget } from './dispatch-target.js'
+
+export type PulseRole = 'worker' | 'reviewer'
+
+export interface PulseSpec {
+  id: string
+  name: string
+  role: PulseRole
+  project: string
+  /** Cron expression with the project's stable minute offset baked in. */
+  schedule: string
+  prompt: string
+}
+
+/** Stable 0–9 minute offset: the same project always wakes at the same minute. */
+export const pulseOffset = (project: string, role: PulseRole): number => {
+  let hash = 0
+  for (const ch of `${project}:${role}`) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
+  return hash % 10
+}
+
+/** Worker pulse: continue your own card, or claim one, then work it and checkpoint. Never dispatch. */
+export const workerPulsePrompt = (project: string, boardId: string): string => `[脉冲·自领卡] 项目 ${project}｜看板 ${boardId}
+
+1. 先看你名下正在做的卡（doing 且 assignee 是你）：有就继续它，开工前读它的 capsule（没有 capsule 就先写一个再干）。一次只做一张。
+2. 没有自己的 doing 卡时，读看板找 status=todo 且无 assignee 的卡，按 id 最小优先，用 task.claim 领一张（会自动进 doing）。
+3. 也没有可领的：回复「空闲」并结束，不要建卡、不要派工、不要动别人的卡。
+4. 你名下的 doing 卡 ≥ 2 时不要再领新卡。
+5. 干活过程中：每完成一个可验证步骤、或最长每 20 分钟，用 task.set_capsule 更新这张卡的胶囊：
+   任务 / 状态 / 决定 / 改动（分支+commit+未提交摘要）/ 环境 / 下一步 / 坑 / 未决。只写结构化摘要，不贴 transcript，不写密钥。
+6. 做完：推分支、开 PR、把卡移到 testing（verdict 由 reviewer 写，你不要写）。
+7. 规则：不合并 PR、不改别人卡、不动其它项目、不把密钥写进任何文件或卡片。`
+
+/** Reviewer pulse: find one thing to review, review it read-only, write the verdict. */
+export const reviewerPulsePrompt = (project: string, boardId: string): string => `[脉冲·自评审] 项目 ${project}｜看板 ${boardId}
+
+1. 读看板 ${boardId}：找 status=testing 且 verdict 为空的卡，或有 open PR 尚未评审的卡；一次只接一个。
+2. 没有可评审的：回复「空闲」并结束。
+3. 只读评审：读 diff、跑只读检查，对照 acceptance 逐条给结论，把 verdict 写回卡（pass 写通过理由，fail 写文件:行 + 修法）；可读卡的 capsule 了解上下文，不改它。
+4. 规则：不 push、不改代码、不合并、不派工。`
+
+/** The pulse rows a config implies: one worker pulse and one reviewer pulse per project. */
+export const pulseSpecs = (config: AppConfig): PulseSpec[] => {
+  const specs: PulseSpec[] = []
+  for (const [projectId, project] of Object.entries(config.projects ?? {})) {
+    const boardId = project.boardId
+    for (const role of ['worker', 'reviewer'] as const) {
+      const offset = pulseOffset(projectId, role)
+      specs.push({
+        id: `pulse:${projectId}:${role}`,
+        name: `pulse ${role} · ${projectId}`,
+        role,
+        project: projectId,
+        schedule: `${offset}-59/10 * * * *`,
+        prompt: role === 'worker' ? workerPulsePrompt(projectId, boardId) : reviewerPulsePrompt(projectId, boardId),
+      })
+    }
+  }
+  return specs
+}
+
+export interface PulseSyncResult {
+  created: string[]
+  updated: string[]
+  /** Pulses that could not be created because no agent carries that role for that project yet. */
+  skipped: Array<{ id: string; reason: string }>
+}
+
+/**
+ * Create missing pulse rows and refresh their prompt/schedule. Operator state is preserved: a pulse
+ * the operator disabled stays disabled, and failure counters are left alone.
+ */
+export const ensurePulses = (db: Db, config: AppConfig, now: number = Date.now()): PulseSyncResult => {
+  const created: string[] = []
+  const updated: string[] = []
+  const skipped: Array<{ id: string; reason: string }> = []
+
+  for (const spec of pulseSpecs(config)) {
+    const target = resolveDispatchTarget(
+      { role: spec.role, project: spec.project },
+      config.agents,
+      config.roles ?? {},
+    )
+    if (isTargetFailure(target)) {
+      skipped.push({ id: spec.id, reason: target.detail })
+      continue
+    }
+
+    const existing = db.select().from(schema.cron).where(eq(schema.cron.id, spec.id)).all()[0]
+    if (existing === undefined) {
+      db.insert(schema.cron)
+        .values({
+          id: spec.id,
+          agentId: target.agentId,
+          targetRole: spec.role,
+          targetProject: spec.project,
+          name: spec.name,
+          schedule: spec.schedule,
+          timezone: 'Asia/Shanghai',
+          prompt: spec.prompt,
+          enabled: 1,
+          consecutiveFailures: 0,
+          createdAt: now,
+        })
+        .run()
+      created.push(spec.id)
+      continue
+    }
+
+    // Keep the named agent fresh (a node may have been replaced) without touching operator toggles.
+    if (existing.prompt !== spec.prompt || existing.schedule !== spec.schedule || existing.agentId !== target.agentId) {
+      db.update(schema.cron)
+        .set({ prompt: spec.prompt, schedule: spec.schedule, agentId: target.agentId })
+        .where(eq(schema.cron.id, spec.id))
+        .run()
+      updated.push(spec.id)
+    }
+  }
+
+  return { created, updated, skipped }
+}

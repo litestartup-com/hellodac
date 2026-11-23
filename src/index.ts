@@ -24,6 +24,9 @@ import { registerAuditRoutes } from './routes/audit.js'
 import { registerApiKeyRoutes } from './routes/keys.js'
 import { registerServiceRoutes } from './routes/services.js'
 import { registerServiceEditorRoutes } from './routes/config-services.js'
+import { registerProjectStatusRoutes } from './routes/project-status.js'
+import { registerProjectRoutes } from './routes/projects.js'
+import { registerProjectAgentsRoutes } from './routes/project-agents.js'
 import { collectNodeHomes, packNodeHomes } from './nodebackup.js'
 import { seedEmptyWorkspaces } from './workspace/seed.js'
 import { provisionBrainToken, renderFleetDoc } from './workspace/fleet-doc.js'
@@ -35,7 +38,16 @@ import { closeBoardWatchers, registerBoardRoutes } from './routes/board.js'
 import { closeChatRelays, registerChatRoutes } from './routes/chat.js'
 import { registerApprovalRoutes } from './routes/approval.js'
 import { registerUsageRoutes } from './routes/usage.js'
+import { registerHookRoutes } from './routes/hooks.js'
 import { registerCronRoutes } from './routes/cron.js'
+import { ensurePulses } from './pulse.js'
+import { startEventCollector } from './pulse/collector.js'
+import { startEventDispatcher } from './pulse/dispatcher.js'
+import { startIdleReaper } from './nodes/idle.js'
+import { makePulseGate } from './pulse-gate.js'
+import { writeStatusCards } from './status-card.js'
+import { sweepCards, findingsLine } from './cards/safety-net.js'
+import { makeAgentLifecycle } from './nodes/agent-lifecycle.js'
 import { registerInternalRoutes } from './routes/internal.js'
 import { registerAgentsRoutes, enqueueAgentCommand, subscribeAgentCommandResults, readAgentLog } from './routes/agents.js'
 import { registerNodesRoutes } from './routes/nodes.js'
@@ -267,7 +279,11 @@ const main = async (): Promise<void> => {
   app.get('/archive', { preHandler: requirePage }, page('archive'))
   app.get('/spend', { preHandler: requirePage }, page('spend'))
   app.get('/nodes', { preHandler: requirePage }, page('nodes'))
+  // Fleet P5-5: the projects page. Same trap as /keys below: the page needs its own route line or it 404s.
+  app.get('/projects', { preHandler: requirePage }, page('projects'))
   app.get('/runs', { preHandler: requirePage }, page('runs'))
+  // Fleet R11: the read-only transcript of one background run (the page reads the id from the URL).
+  app.get('/run/:id', { preHandler: requirePage }, page('run'))
   app.get('/skills', { preHandler: requirePage }, page('skills'))
   // Hive plan 2 P3: the password-change page (where a forced change lands) and the audit page
   app.get('/password', { preHandler: requirePage }, page('password'))
@@ -304,6 +320,54 @@ const main = async (): Promise<void> => {
   // service" stops being "SSH in and edit YAML". Membership changes converge through the same
   // reconcile entry as every other config change.
   registerServiceEditorRoutes(app, { config, db, requireUser, reconcile: reconcileDeps })
+  // Fleet P5-3: the runtime project API -- create a project, write the source of truth, converge the
+  // mirror, hot-swap the in-memory config (no restart). Same single reconcile entry as every other change.
+  // The gate audits a denied attempt before it sends the 401/403 (越权拒绝留痕, acceptance ④).
+  registerProjectRoutes(app, {
+    config,
+    db,
+    requireUser: makeRequireUser(db, (reason, user) =>
+      recordAudit(db, {
+        actor: user?.username ?? 'unauthorized',
+        kind: 'project_create_denied',
+        detail:
+          reason === 'unauthorized'
+            ? 'POST /api/projects without a valid session'
+            : 'POST /api/projects blocked: password change required',
+      }),
+    ),
+    reconcile: reconcileDeps,
+  })
+  // Fleet P5-4: spawn a project team from a template -- write the truth source, converge the mirror
+  // and fleet, and start the new nodes, all through the same single reconcile entry. The gate audits
+  // a denied attempt before it sends the 401/403 (越权拒绝留痕, acceptance ④).
+  // Fleet R9: per-project live status (in flight / blocked / done today / stalled).
+  registerProjectStatusRoutes(app, { config, requireUser })
+
+  registerProjectAgentsRoutes(app, {
+    config,
+    db,
+    requireUser: makeRequireUser(db, (reason, user) =>
+      recordAudit(db, {
+        actor: user?.username ?? 'unauthorized',
+        kind: 'project_agents_denied',
+        detail:
+          reason === 'unauthorized'
+            ? 'POST /api/projects/:id/agents without a valid session'
+            : 'POST /api/projects/:id/agents blocked: password change required',
+      }),
+    ),
+    reconcile: reconcileDeps,
+    supervisors: nodeSupervisors,
+    upstreamClients,
+    ...(dockerRunner === null ? {} : { docker: dockerRunner }),
+    agentCommand: (agentId, type, payload) => enqueueAgentCommand(db, agentId, type as import('./routes/agents.js').AgentCommandType, payload),
+    agentResult: (commandId, cb) => subscribeAgentCommandResults((cid, ok) => {
+      if (cid === commandId) cb(ok)
+    }),
+    agentLog: (agentId, nodeId) => readAgentLog(agentId, nodeId),
+    fleetDoc: () => renderFleetDoc(config),
+  })
   registerStatusRoutes(app, config, db, requireUser, upstreamClients, nodeSupervisors)
   registerWorkspaceRoutes(app, config, requireUser)
   registerRunRoutes(app, config, db, requireUser, upstreamClients)
@@ -313,10 +377,41 @@ const main = async (): Promise<void> => {
   const chatTurns = registerChatRoutes(app, config, db, requireUser, upstreamClients, (actor, kind, detail) =>
     recordAudit(db, { actor, kind, detail }))
   registerUsageRoutes(app, config, db, requireUser)
+  const agentLifecycle = makeAgentLifecycle(nodeSupervisors, config)
+
   const scheduler = new Scheduler({
     db,
     config,
     upstreamClients,
+    lifecycle: agentLifecycle,
+    gate: makePulseGate(),
+    onIdlePulse: (agentId: string) => {
+      const agent = config.agents[agentId]
+      if (agent === undefined || agent.role !== 'worker') return
+      const state = agentLifecycle.stateOf(agentId)
+      if (state?.state === 'live') agentLifecycle.sleep(agentId)
+    },
+    statusCards: async () => {
+      const boards: Record<string, string> = {}
+      for (const [project, spec] of Object.entries(config.projects ?? {})) boards[project] = spec.boardId
+      const baseUrl = process.env.KANBAN_BASE_URL ?? ''
+      const apiKey = process.env.KANBAN_API_KEY ?? ''
+      let note: string | null = null
+      try {
+        const findings = await sweepCards({ baseUrl, apiKey, boards, log: (m) => app.log.warn(m) })
+        note = findingsLine(findings)
+        if (findings.length > 0) app.log.warn(`card safety net: ${findings.map((f) => `${f.kind}=${f.cardIds.length}`).join(' ')}`)
+      } catch (error) {
+        app.log.warn(`card safety net failed: ${String(error)}`)
+      }
+      const pending = db
+        .select()
+        .from(schema.notificationOutbox)
+        .all()
+        .filter((row) => row.sentAt === null).length
+      const noteWithOutbox = [note, pending > 0 ? `待人工 ${pending} 张` : null].filter(Boolean).join(' / ') || null
+      return writeStatusCards({ baseUrl, apiKey, boards, noteFor: () => noteWithOutbox })
+    },
     log: {
       info: (m) => app.log.info(m),
       warn: (m) => app.log.warn(m),
@@ -325,7 +420,9 @@ const main = async (): Promise<void> => {
   })
   registerCronRoutes(app, config, db, scheduler, requireUser)
   // Hive P2: the brain-side internal API (127.0.0.1 only, plus X-Brain-Token).
-  registerInternalRoutes(app, config, db, upstreamClients, scheduler)
+  // Fleet R4: signed inbound hooks (gitea events → role-targeted dispatch).
+  registerHookRoutes(app, { config, db, upstreamClients })
+  registerInternalRoutes(app, config, db, upstreamClients, scheduler, agentLifecycle)
   // Hive P3: the node (fleet) view. Audit callback: every node operation leaves a trace.
   registerNodesRoutes(app, config, nodeSupervisors, upstreamClients, requireUser, (actor, kind, detail) =>
     recordAudit(db, { actor, kind, detail }),
@@ -385,8 +482,14 @@ const main = async (): Promise<void> => {
     closeChatRelays()
     closeAllMux()
     scheduler.stop()
-    // Hive P1: the manager takes the nodes it started with it when it exits (taskkill /T is issued synchronously, leaving no orphans).
-    for (const supervisor of nodeSupervisors.values()) supervisor.stop()
+    // Docker nodes are NOT killed on shutdown: their state lives in volumes and the next manager adopts
+    // them, so a deploy or a restart does not empty the fleet (stopping them here removed every node
+    // container -- the "nodes disappear" outage). Process-runner nodes still go with the manager.
+    for (const [nodeId, endpoint] of Object.entries(config.endpoints)) {
+      const spawn = endpoint.spawn
+      if (spawn === undefined || spawn === null || spawn.runner === 'docker') continue
+      nodeSupervisors.get(nodeId)?.stop()
+    }
     await app.close()
     process.exit(0)
   }
@@ -422,7 +525,55 @@ const main = async (): Promise<void> => {
   // Started only once the process is fully up: the stale-run sweep above has to
   // have cleared the previous process's locks, or the first fire would collide
   // with a run that no longer exists.
+  // P1: worker/reviewer 自领卡脉冲（按项目生成，带稳定抖动偏移）
+  const pulses = ensurePulses(db, config)
+  if (pulses.created.length > 0 || pulses.updated.length > 0) {
+    app.log.info(`pulses: ${pulses.created.length} created, ${pulses.updated.length} refreshed`)
+  }
+
+  // P10: wait for the managed nodes to be live before the first schedule fires. A restart used to
+  // burn the first pulses on connection errors (and, before the exemption, disable them).
+  {
+    const managed = Object.keys(config.endpoints).filter((id) => config.endpoints[id]?.spawn !== undefined)
+    if (managed.length > 0) {
+      const deadline = Date.now() + 60_000
+      const results = await Promise.all(
+        managed.map(async (id) => {
+          // A sleeping (idle) node stays asleep across a restart: waking it here would make every
+          // deploy look "active" and quietly undo the sleep policy.
+          if (agentLifecycle.stateOf(id)?.state === 'asleep') return [id, 'asleep'] as const
+          const budget = Math.max(deadline - Date.now(), 1_000)
+          const result = await Promise.race([
+            agentLifecycle.ensureLive(id),
+            new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), budget)),
+          ])
+          return [id, result] as const
+        }),
+      )
+      for (const [id, result] of results) {
+        if (result !== 'live') app.log.warn(`startup: node ${id} is ${result} -- scheduling anyway`)
+      }
+      app.log.info(`startup: waited for ${managed.length} managed node(s)`)
+    }
+  }
+
   scheduler.start()
+
+  // Pulse v3: op stream -> event queue -> immediate dispatch.
+  app.log.info('pulse: wiring collector + dispatcher')
+  startEventCollector({ db, config, log: app.log })
+  startEventDispatcher({ db, config, scheduler, log: app.log })
+
+  // P4: workers idle for 60 minutes are stopped (volume kept) and started again on demand.
+  startIdleReaper({
+    db,
+    config,
+    log: (m: string) => app.log.info(m),
+    stateOf: (id: string) => agentLifecycle.stateOf(id),
+    nextRunAt: (id: string) => scheduler.nextRunAtForAgent(id),
+    sleep: async (id: string) => agentLifecycle.sleep(id),
+    remove: async (id: string) => agentLifecycle.removeSleeping(id),
+  })
   app.log.info(
     `agents: ${Object.keys(config.agents).join(', ') || '(none)'} | endpoints: ${Object.keys(config.endpoints).join(', ')}`,
   )

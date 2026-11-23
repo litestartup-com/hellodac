@@ -132,6 +132,8 @@ const hotLoadAgent = (config: AppConfig, endpointId: string, agentSpec: NewAgent
     gitRemote: null,
     provider: null,
     model: null,
+    // Fleet P2: a freshly provisioned node has no project until the operator assigns one.
+    projectId: null,
     validate: null,
   }
 }

@@ -119,6 +119,57 @@ export class DockerRunner {
     return container.id
   }
 
+  /** Is the container currently running? Adopting a stopped one means "it is asleep", not "it is booting". */
+  async isRunning(containerId: string): Promise<boolean> {
+    try {
+      const info = await this.docker.getContainer(containerId).inspect()
+      return info.State?.Running === true
+    } catch {
+      return false
+    }
+  }
+
+  /** P10 reconcile: does this container still exist? (a removed container leaves a stale id behind) */
+  async exists(containerId: string): Promise<boolean> {
+    try {
+      await this.docker.getContainer(containerId).inspect()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * P10 sleep: stop the container but keep it. Waking is then `start()` (~1s) instead of a full
+   * create (~10s); the 24h cleanup removes it. Volumes are never touched.
+   */
+  async sleep(containerId: string): Promise<void> {
+    await this.docker.getContainer(containerId).stop({ t: 5 }).catch(() => undefined)
+  }
+
+  /** P10 cleanup: remove a sleeping container (volumes untouched). */
+  async remove(containerId: string): Promise<void> {
+    await this.docker.getContainer(containerId).remove({ force: true }).catch(() => undefined)
+  }
+
+  /**
+   * P10 wake: start the existing container when its image still matches the spec. Returns false when
+   * the container is gone or was built from another image -- the caller then recreates it (that is the
+   * upgrade path: a new node image replaces the sleeping one on the next wake).
+   */
+  async wake(containerId: string, spec: ResolvedSpawnSpec): Promise<boolean> {
+    const container = this.docker.getContainer(containerId)
+    const info = await container.inspect()
+    const wanted = spec.docker?.image ?? ''
+    if (wanted !== '' && info.Config?.Image !== wanted) {
+      await this.remove(containerId)
+      return false
+    }
+    if (info.State?.Running === true) return true
+    await container.start()
+    return true
+  }
+
   /** Stop and remove the container (stopping = removing: all the state is in the volumes, the container itself is stateless). */
   async stop(containerId: string): Promise<void> {
     const container = this.docker.getContainer(containerId)

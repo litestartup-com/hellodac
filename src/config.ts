@@ -3,6 +3,10 @@ import { resolve } from 'node:path'
 import dotenv from 'dotenv'
 import { parse as parseYaml } from 'yaml'
 import { z } from 'zod'
+import { customRoleSchema, resolveRoles, type ResolvedRole } from './roles.js'
+import { assertAgentRoles } from './roles-guard.js'
+import type { HookDefinition } from './hooks.js'
+import type { SkillSpec } from './skills.js'
 import { DEFAULT_PRICING, parseUtcTime, type ModelPricing, type PricingTable } from './pricing.js'
 import { DEFAULT_THRESHOLDS, type Thresholds } from './services/placement.js'
 import { USD_TO_MICRO } from './usage/store.js'
@@ -110,12 +114,34 @@ const endpointSchema = z.object({
   access: accessSchema.optional(),
 })
 
+/**
+ * Fleet P5-2: the three team roles a project template can declare today. This is the live set:
+ * ops/qa are P3-and-later roles (GLOSSARY §3) and join this list once their agent types land.
+ * Fleet P5-4: the same list is the agent-level `role` (a spawned project agent carries its team
+ * role; a fleet-level agent has none), so the type lives above both the agent and template schemas.
+ * Fleet P5-9: a `reviewer` may also be fleet-level -- `role: reviewer` with no `project_id` is the
+ * cross-project review agent (GLOSSARY §3 "reviewer agent"): it reads every project's repos
+ * read-only and writes verdicts back to the board, so it must not be bound to one project.
+ */
+const TEAM_ROLES = ['brain', 'dev', 'reviewer'] as const
+export type TeamRole = (typeof TEAM_ROLES)[number]
+
 const agentSchema = z.object({
   name: z.string().min(1),
   endpoint: z.string().min(1),
   workspace: z.string().min(1),
   public: z.boolean().default(false),
   preset: z.string().optional(),
+  // Fleet P2: the project (program) this agent belongs to. Absent/null = fleet-level (no project).
+  // Must reference a key of the `projects:` section; loadConfig refuses an unknown id.
+  project_id: z.string().min(1).optional(),
+  // Fleet P5-4: the team role this agent plays in its project (brain/dev/reviewer). Absent/null =
+  // fleet-level (no role). A role outside the live set is rejected at load, never spawned silently.
+  // Fleet P5-9: `role: reviewer` may combine with an absent `project_id` -- that is the fleet-level
+  // review agent (cross-project, read-only), not a project reviewer.
+  // Fleet R1/R2: a role id from the registry (built-ins manager/worker/reviewer/ops, the legacy
+  // brain/dev spellings, or a custom role from `roles:`). Validated by the roles guard at load.
+  role: z.string().min(1).max(40).optional(),
   // Hive P0: per-chat sandbox mode (through the gateway sandbox-mode route). Absent = no
   // override, so the DSH deployment default stands.
   sandbox_mode: z.enum(['read-only', 'workspace-write', 'danger-full-access']).optional(),
@@ -170,6 +196,54 @@ const pricingSchema = z.object({
     .default({}),
 })
 
+/**
+ * Fleet P2: one project (one program, 项目群). The config key is the project id, which is also the
+ * kanban board id (GLOSSARY §1: one board, one Gitea org and one directory share a single id).
+ * Strict: a wrong field name in the source of truth must error, not vanish silently.
+ */
+const projectSchema = z
+  .object({
+    name: z.string().min(1),
+    /** The kanban board id this project maps to (for the pilot: the board id equals the project id). */
+    board_id: z.string().min(1),
+    /** The kanban board web base URL (e.g. https://board.fleet.local:8443) — the sidebar's per-project
+     *  board link. Absent/null = no board link (the project group still lists its worker nodes). */
+    board_url: z.string().url().optional(),
+    /** The Gitea organisation holding this program's repositories. */
+    gitea_org: z.string().min(1),
+    /** The program directory on the host (e.g. /srv/fleet/programs/<id>). */
+    program_dir: z.string().min(1),
+    /** Archived projects are kept for history but take no new work. */
+    archived: z.boolean().default(false),
+    /** Fleet P5-7: this project's brain daily dispatch budget (overrides the global `brain.daily_budget_usd`). Absent = fall back to the global value. */
+    brain_daily_budget_usd: z.number().positive().optional(),
+    /** Fleet P5-7: this project's runner daily budget (overrides the global `runner.daily_budget_usd`). Absent = fall back to the global value. */
+    runner_daily_budget_usd: z.number().positive().optional(),
+  })
+  .strict()
+
+/**
+ * Fleet P5-2: a team template = how many agents of each role a project team needs (the "spin up a
+ * brain + N devs + a reviewer" declaration that the spawn step (P5-4) and the kit CLI (P5-6) read).
+ *
+ * `roles` is a map role -> count. A role left out means zero agents of that role (so a dev-only team
+ * writes just `dev: 2`). Strict: a wrong field name must error, not vanish (the repo's fail-loud
+ * rule), and a role outside the live set is rejected rather than spawning an unknown agent type.
+ */
+const teamTemplateSchema = z
+  .object({
+    roles: z
+      .record(z.string(), z.number().int().min(0))
+      .refine(
+        (roles) => Object.keys(roles).every((r) => (TEAM_ROLES as readonly string[]).includes(r)),
+        { message: `unknown team role (allowed: ${TEAM_ROLES.join(', ')})` },
+      )
+      .refine((roles) => Object.keys(roles).length > 0, {
+        message: 'a team template needs at least one role',
+      }),
+  })
+  .strict()
+
 export const fileSchema = z.object({
   listen: z
     .object({ host: z.string().default('127.0.0.1'), port: z.number().int().positive().default(8080) })
@@ -180,6 +254,48 @@ export const fileSchema = z.object({
   agents: z.record(z.string(), agentSchema).refine((v) => Object.keys(v).length > 0, {
     message: 'at least one agent is required',
   }),
+  // Fleet P2: the project registry (one program = one project). An empty section is a legal state
+  // ("no projects yet"), just like an empty `services:` -- a personal/standalone deployment has none.
+  projects: z.record(z.string(), projectSchema).default({}),
+  // Fleet R1: the role registry. Built-in roles always exist; a config entry may add
+  // a custom role as a strict narrowing of one of them (widening aborts startup).
+  roles: z.record(z.string(), customRoleSchema).optional(),
+  // Fleet R4: inbound hooks (gitea → manager). The secret is named, never inlined: the value comes
+  // from the environment so the truth source stays free of credentials.
+  // Fleet R5: the skill registry. Skills are executable dependencies, so each one is pinned to a
+  // source, an exact version, a checksum and (optionally) an expiry date. Roles reference names.
+  skills: z
+    .record(
+      z.string().min(1).max(60),
+      z
+        .object({
+          source: z.string().min(1).max(300),
+          version: z.string().min(1).max(80),
+          checksum: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+          expires_at: z.string().min(1).max(40).optional(),
+          update_policy: z.enum(['pinned', 'minor']).default('pinned'),
+        })
+        .strict(),
+    )
+    .optional(),
+  hooks: z
+    .record(
+      z.string().min(1).max(40),
+      z
+        .object({
+          events: z.array(z.string().min(1)).default(['pull_request.opened', 'pull_request.merged']),
+          secret_env: z.string().min(1),
+          role: z.string().min(1).max(40).optional(),
+          project: z.string().min(1).max(120).nullable().optional(),
+          agent_id: z.string().min(1).optional(),
+          prompt: z.string().min(1).max(20_000),
+        })
+        .strict(),
+    )
+    .optional(),
+  // Fleet P5-2: the team template registry (custom templates; the built-in "three-piece" is always
+  // available regardless). Empty = no custom templates, a legal state for a personal deployment.
+  templates: z.record(z.string(), teamTemplateSchema).default({}),
   runner: z
     .object({
       timeout_minutes: z.number().int().positive().default(15),
@@ -374,8 +490,71 @@ export interface ResolvedAgent {
   gitRemote: string | null
   provider: string | null
   model: string | null
+  /** Fleet P2: the project id this agent belongs to; null = fleet-level. Always set by loadConfig; test literals may omit it (readers use ?? null). */
+  projectId?: string | null
+  /** Fleet P5-4: the team role this agent plays in its project; null = fleet-level. Always set by loadConfig; test literals may omit it (readers use ?? null). */
+  role?: string | null
   /** Debt E12: this workspace's governance rules; null = DEFAULT_RULES (generic credential checks only). */
   validate: ValidateRules | null
+}
+
+/** Fleet P2: one resolved project (mirrored into the `project` table). */
+export interface ResolvedProject {
+  id: string
+  name: string
+  boardId: string
+  /** Fleet P5-5: the kanban board web base URL (nullable = no board link in the sidebar). */
+  boardUrl: string | null
+  giteaOrg: string
+  programDir: string
+  archived: boolean
+  /** Fleet P5-7: this project's brain daily budget in micro-USD; null = fall back to the global value. */
+  brainDailyBudgetMicroUsd: number | null
+  /** Fleet P5-7: this project's runner daily budget in micro-USD; null = fall back to the global value. */
+  runnerDailyBudgetMicroUsd: number | null
+}
+
+/**
+ * Fleet P5-9: the fleet-level review agent -- `role: reviewer` with no `project_id`. It is the one
+ * reviewer that spans every project (read-only on all repos, writes verdicts back to the board), so
+ * a "testing" card with no project reviewer falls back to it. `role`/`projectId` may be omitted in
+ * hand-built test literals, hence the `?? null` reads.
+ */
+export const isFleetReviewer = (agent: ResolvedAgent): boolean =>
+  (agent.role ?? null) === 'reviewer' && (agent.projectId ?? null) === null
+
+/**
+ * Fleet P5-9: every review-capable agent, project-bound or fleet-level. The duty-call extension
+ * (`GET /api/internal/reviewers`) and the brain's auto-dispatch both read this to route a "testing"
+ * card to the right reviewer -- a project reviewer when the card's project has one, else the fleet
+ * reviewer (projectId null).
+ */
+export const reviewers = (config: AppConfig): ResolvedAgent[] =>
+  Object.values(config.agents).filter((agent) => (agent.role ?? null) === 'reviewer')
+
+/**
+ * Fleet P5-2: one resolved team template. `roles` is always a complete role -> count map: a role the
+ * config left out is present with count 0, so every consumer reads `roles.brain ?? 0` with no partial
+ * handling of its own.
+ */
+export interface ResolvedTeamTemplate {
+  id: string
+  roles: Record<TeamRole, number>
+}
+
+/** A team with no roles of any kind (the fill-in default for roles the config does not list). */
+const ZERO_TEAM_ROLES: Record<TeamRole, number> = { brain: 0, dev: 0, reviewer: 0 }
+
+/**
+ * Fleet P5-2: the built-in team templates, always available even with an empty `templates:` section.
+ * The "three-piece" is the canonical project team: one brain, one dev, one reviewer.
+ */
+export const BUILTIN_TEMPLATES: Record<string, ResolvedTeamTemplate> = {
+  // Fleet R6: three sizes, all expressed in the same three role slots (brain=manager, dev=worker,
+  // reviewer=reviewer) so the P5 spawn path keeps working while the role contract names them.
+  'two-piece': { id: 'two-piece', roles: { brain: 1, dev: 1, reviewer: 0 } },
+  'three-piece': { id: 'three-piece', roles: { brain: 1, dev: 1, reviewer: 1 } },
+  content: { id: 'content', roles: { brain: 1, dev: 2, reviewer: 1 } },
 }
 
 /**
@@ -473,6 +652,22 @@ export interface AppConfig {
   trustProxy?: boolean | string
   endpoints: Record<string, ResolvedEndpoint>
   agents: Record<string, ResolvedAgent>
+  /**
+   * Fleet P2: the project registry (one program = one project). Absent = no projects (a personal or
+   * standalone deployment); test literals may omit it (readers use `?? {}`).
+   */
+  projects?: Record<string, ResolvedProject>
+  /** Fleet R1: the resolved role registry (built-ins + validated custom roles). */
+  roles?: Record<string, ResolvedRole>
+  /** Fleet R4: inbound hook definitions (secrets resolved from the environment at call time). */
+  hooks?: Record<string, HookDefinition>
+  /** Fleet R5: the resolved skill registry (pinned dependencies of the roles). */
+  skills?: Record<string, SkillSpec>
+  /**
+   * Fleet P5-2: the team template registry (built-in "three-piece" + custom templates). Absent in a
+   * hand-written test literal (readers use `?? {}`); loadConfig always resolves the built-ins in.
+   */
+  templates?: Record<string, ResolvedTeamTemplate>
   /**
    * Outward facade listener and outward services. Optional: a hand-written AppConfig literal in a
    * test need not care (readers use `?? default`); only actually starting the facade needs it.
@@ -648,11 +843,48 @@ export const loadConfig = (configPath = 'manager.config.yaml'): AppConfig => {
     }
   }
 
+  // Fleet P2: resolve the project registry first, so agent.project_id can be validated against it.
+  // Fleet R1: resolve roles first so projects/agents can validate their role ids against it.
+  const roles = resolveRoles(file.roles ?? {})
+
+  const projects: Record<string, ResolvedProject> = {}
+  for (const [id, p] of Object.entries(file.projects)) {
+    projects[id] = {
+      id,
+      name: p.name,
+      boardId: p.board_id,
+      boardUrl: p.board_url ?? null,
+      giteaOrg: p.gitea_org,
+      programDir: p.program_dir,
+      archived: p.archived,
+      brainDailyBudgetMicroUsd:
+        p.brain_daily_budget_usd === undefined ? null : Math.round(p.brain_daily_budget_usd * USD_TO_MICRO),
+      runnerDailyBudgetMicroUsd:
+        p.runner_daily_budget_usd === undefined ? null : Math.round(p.runner_daily_budget_usd * USD_TO_MICRO),
+    }
+  }
+
+  // Fleet P5-2: resolve team templates = the built-ins plus the config's custom ones. A custom
+  // template with a built-in id overrides it (an explicit customization); roles the config leaves out
+  // default to zero so every consumer reads a complete role -> count map.
+  const templates: Record<string, ResolvedTeamTemplate> = {}
+  for (const [id, t] of Object.entries(BUILTIN_TEMPLATES)) {
+    templates[id] = { id, roles: { ...t.roles } }
+  }
+  for (const [id, t] of Object.entries(file.templates)) {
+    templates[id] = { id, roles: { ...ZERO_TEAM_ROLES, ...(t.roles as Partial<Record<TeamRole, number>>) } }
+  }
+
   const agents: Record<string, ResolvedAgent> = {}
   for (const [id, a] of Object.entries(file.agents)) {
     const endpoint = endpoints[a.endpoint]
     if (endpoint === undefined) {
       throw new Error(`agent "${id}": unknown endpoint "${a.endpoint}"`)
+    }
+    // Fleet P2: an agent's project must exist in `projects:` -- a typo here would silently strand
+    // the agent at fleet level or worse, so it fails loud (the same rule as services referencing agents).
+    if (a.project_id !== undefined && projects[a.project_id] === undefined) {
+      throw new Error(`agent "${id}": unknown project "${a.project_id}" (no such key in projects:)`)
     }
     // A remote workspace must **not** be resolved against the manager's own filesystem (a real
     // incident, 2026-09-28): `resolve('/home/dac/ws')` becomes `C:\home\dac\ws` on Windows, so the
@@ -673,6 +905,10 @@ export const loadConfig = (configPath = 'manager.config.yaml'): AppConfig => {
       workspacePath: remoteWorkspace ? a.workspace : resolve(a.workspace),
       public: a.public,
       preset: a.preset ?? null,
+      // Fleet P2: project_id, nullable = fleet-level (no project).
+      projectId: a.project_id ?? null,
+      // Fleet P5-4: role, nullable = fleet-level (no team role).
+      role: a.role ?? null,
       sandboxMode: a.sandbox_mode ?? null,
       gitRemote: a.git_remote ?? null,
       provider: a.provider ?? null,
@@ -940,11 +1176,45 @@ export const loadConfig = (configPath = 'manager.config.yaml'): AppConfig => {
     )
   }
 
+  // Fleet R2: refuse to start when a role and the deployment disagree (a reviewer with a
+  // writable sandbox, a worker without a project, an unknown role name, ...).
+  assertAgentRoles(agents, roles)
+
   return {
     listen: file.listen,
     trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
     endpoints,
     agents,
+    roles,
+    skills: Object.fromEntries(
+      Object.entries(file.skills ?? {}).map(([name, spec]) => [
+        name,
+        {
+          name,
+          source: spec.source,
+          version: spec.version,
+          checksum: spec.checksum,
+          expiresAt: spec.expires_at,
+          updatePolicy: spec.update_policy,
+        } satisfies SkillSpec,
+      ]),
+    ),
+    hooks: Object.fromEntries(
+      Object.entries(file.hooks ?? {}).map(([id, h]) => [
+        id,
+        {
+          id,
+          events: h.events,
+          secretEnv: h.secret_env,
+          role: h.role,
+          project: h.project,
+          agentId: h.agent_id,
+          prompt: h.prompt,
+        } satisfies HookDefinition,
+      ]),
+    ),
+    projects,
+    templates,
     runner: {
       timeoutMs: file.runner.timeout_minutes * 60_000,
       silenceMs: file.runner.silence_timeout_minutes * 60_000,
@@ -979,4 +1249,23 @@ export const loadConfig = (configPath = 'manager.config.yaml'): AppConfig => {
     },
     warnings,
   }
+}
+
+/**
+ * Fleet P5-7: the effective brain daily budget for a project, or null for no cap. A project with its
+ * own `brain_daily_budget_usd` overrides the global `brain.daily_budget_usd`; otherwise the global
+ * value is the fallback. A fleet-level agent (projectId null) always uses the global value.
+ */
+export const brainBudgetForProject = (config: AppConfig, projectId: string | null): number | null => {
+  const projectBudget = projectId !== null ? config.projects?.[projectId]?.brainDailyBudgetMicroUsd : undefined
+  return projectBudget ?? config.brainDailyBudgetMicroUsd ?? null
+}
+
+/**
+ * Fleet P5-7: the effective runner daily budget for a project, or null for no cap (same fallback rule
+ * as `brainBudgetForProject`).
+ */
+export const runnerBudgetForProject = (config: AppConfig, projectId: string | null): number | null => {
+  const projectBudget = projectId !== null ? config.projects?.[projectId]?.runnerDailyBudgetMicroUsd : undefined
+  return projectBudget ?? config.runner.dailyBudgetMicroUsd
 }

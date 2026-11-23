@@ -78,6 +78,15 @@ export const PAGES: Record<string, PageDef> = {
     script: 'nodes.js',
     contentClass: 'wide',
   },
+  // Fleet P5-5: the projects page -- create a project + team, list per-project worker nodes with
+  // status/cost, add worker nodes to a project. The sidebar's agent tree groups by the same projects.
+  projects: {
+    file: 'projects.html',
+    title: `{{t:projects.title}} · ${BRAND.name}`,
+    css: [],
+    script: 'projects.js',
+    contentClass: 'wide',
+  },
   // UI wrap-up A: the global task stream became its own page (moved out of /nodes' "recent tasks" and
   // upgraded to filtering + paging); the brain's dispatches leave their trace here.
   runs: {
@@ -85,6 +94,14 @@ export const PAGES: Record<string, PageDef> = {
     title: `{{t:runs.title}} · ${BRAND.name}`,
     css: [],
     script: 'runs.js',
+    contentClass: 'wide',
+  },
+  // Fleet R11: one background run's transcript (read-only; every dispatch/cron/hook run gets one).
+  run: {
+    file: 'run.html',
+    title: `{{t:runs.transcript.title}} · ${BRAND.name}`,
+    css: [],
+    script: 'run.js',
     contentClass: 'wide',
   },
   // Hive P5.2: the skill list (v1 read-only -- the files are the truth + a version comparison).

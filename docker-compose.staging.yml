@@ -1,0 +1,35 @@
+# Fleet P5-14: the staging stack (compose project "fleet-staging") -- a second, isolated copy of the
+# manager that the upgrade chain boots and smokes before it switches the production tag. Its host port
+# and data volume are independent of the production stack (docker-compose.yml), so a staging run never
+# touches production state or the production data volume.
+#
+# This is a TEMPLATE: adapt env_file / config / volumes to the rag1 host before the drill. The chain
+# (src/services/upgrade-chain.ts and scripts/upgrade-chain.sh) starts it with:
+#
+#   MANAGER_VERSION=<tag> STAGING_PORT=<port> \
+#     docker compose -p fleet-staging -f docker-compose.staging.yml up -d --no-deps manager
+#
+# and then smokes it with `curl -fsS http://127.0.0.1:<port>/healthz`.
+name: fleet-staging
+
+services:
+  manager:
+    image: ${MANAGER_IMAGE_REPO:-hellodac/dac-manager}:${MANAGER_VERSION:-1.2.0}
+    container_name: fleet-staging-manager
+    env_file: .env
+    # The staging instance binds its own loopback-only host port (never the production 80/443 surface).
+    ports:
+      - "127.0.0.1:${STAGING_PORT:-8090}:8080"
+    volumes:
+      # Independent data volume: a staging boot must not read or write production ./data.
+      - staging-data:/app/data
+      - ./manager.config.yaml:/app/manager.config.yaml
+    restart: "no"
+    networks: [staging]
+
+volumes:
+  staging-data:
+
+networks:
+  staging:
+    name: fleet-staging-net

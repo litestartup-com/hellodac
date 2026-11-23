@@ -18,6 +18,7 @@
     "setup": "tsx src/cli/setup.ts",
     "backup": "tsx src/cli/backup.ts",
     "key": "tsx src/cli/apikey.ts",
+    "project": "tsx src/cli/project.ts",
     "config:dry": "tsx scripts/config-dry-run.ts",
     "restore": "tsx src/cli/backup.ts restore",
     "drill": "tsx scripts/dr-drill.ts",
@@ -32,7 +33,9 @@
     "update": "tsx src/cli/update.ts",
     "i18n:check": "node scripts/check-i18n-keys.mjs",
     "lock:profile": "node images/node/gen-node-profile.mjs --lock-only",
-    "release:check": "node scripts/release-check.mjs"
+    "release:check": "node scripts/release-check.mjs",
+    "skills": "tsx src/cli/skills.ts",
+    "doctor": "tsx src/cli/doctor.ts"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^1.4.0",

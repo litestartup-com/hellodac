@@ -37,6 +37,23 @@ export type AuditKind =
   // 2026-09-29: the three-view refactor adds edit and delete.
   | 'api_key_edited'
   | 'service_deleted'
+  // Fleet P5-13: the controlled ops channel -- every call lands exactly one row. The result is the
+  // kind (allowed = executed under OPS_EXEC=1, dry-run = validated and returned, denied = refused),
+  // and the detail JSON carries op / args / caller / result / rejection reason.
+  | 'host_op_allowed'
+  | 'host_op_denied'
+  | 'host_op_dry_run'
+  // Fleet P5-14: the online upgrade chain — one row per accepted call (dry-run or executed); the
+  // detail JSON carries the tags, the rollback fact and each step's outcome (upgrade-chain.ts).
+  | 'upgrade_chain'
+  // Fleet P5-3: the runtime project API -- creating a project and rejecting an unauthorized attempt
+  // both leave a trace (acceptance ④: 越权拒绝留痕).
+  | 'project_created'
+  | 'project_create_denied'
+  // Fleet P5-4: spawning a project team from a template, and rejecting an unauthorized attempt, both
+  // leave a trace (the same 越权拒绝留痕 discipline as project creation).
+  | 'project_agents_spawned'
+  | 'project_agents_denied'
 
 export const recordAudit = (db: Db, entry: { actor: string; kind: AuditKind; detail: string }): void => {
   db.insert(schema.auditLog).values({ at: Date.now(), actor: entry.actor, kind: entry.kind, detail: entry.detail }).run()

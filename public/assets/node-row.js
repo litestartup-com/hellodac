@@ -27,6 +27,7 @@ const STATE_LABEL = {
   cold: () => t('nodes.state.cold'),
   starting: () => t('nodes.state.starting'),
   restarting: () => t('nodes.state.restarting'),
+  asleep: () => t('nodes.state.asleep'),
 }
 
 /** @param {string} state @returns {string} */
