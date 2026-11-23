@@ -60,9 +60,9 @@ test('gate 5: same fingerprint with attempts → no-progress at the cap', () => 
 })
 
 test('gate 6: budget, no exemption', () => {
-  assert.equal(admit(row(), ctx({ budgets: { ...ctx().budgets, spentTodayUsd: 20 } }), { duplicatePending: false, mine: true }).reason, 'budget: global-daily')
-  assert.equal(admit(row(), ctx({ budgets: { ...ctx().budgets, spentTodayUsd: 5 } }), { duplicatePending: false, mine: true }).reason, 'budget: project-daily')
-  assert.equal(admit(row(), ctx({ budgets: { ...ctx().budgets, spentHourUsd: 1 } }), { duplicatePending: false, mine: true }).reason, 'budget: hourly')
+  assert.equal(reasonOf(admit(row(), ctx({ budgets: { ...ctx().budgets, spentTodayUsd: 20 } }), { duplicatePending: false, mine: true })), 'budget: global-daily')
+  assert.equal(reasonOf(admit(row(), ctx({ budgets: { ...ctx().budgets, spentTodayUsd: 5 } }), { duplicatePending: false, mine: true })), 'budget: project-daily')
+  assert.equal(reasonOf(admit(row(), ctx({ budgets: { ...ctx().budgets, spentHourUsd: 1 } }), { duplicatePending: false, mine: true })), 'budget: hourly')
 })
 
 test('gate 7: board unreachable → fail closed with a bounded defer', () => {
@@ -72,8 +72,8 @@ test('gate 7: board unreachable → fail closed with a bounded defer', () => {
 })
 
 test('gate 8: concurrency', () => {
-  assert.equal(admit(row(), ctx({ inflight: 2 }), { duplicatePending: false, mine: true }).reason, 'concurrency: global')
-  assert.equal(admit(row(), ctx({ inflightForAgent: 2 }), { duplicatePending: false, mine: true }).reason, 'concurrency: agent')
+  assert.equal(reasonOf(admit(row(), ctx({ inflight: 2 }), { duplicatePending: false, mine: true })), 'concurrency: global')
+  assert.equal(reasonOf(admit(row(), ctx({ inflightForAgent: 2 }), { duplicatePending: false, mine: true })), 'concurrency: agent')
 })
 
 test('roleForKind: routing', () => {
