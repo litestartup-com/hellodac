@@ -198,7 +198,9 @@ export class Scheduler {
   private recordMissed(): void {
     const now = this.now()
     const rows = this.deps.db.select().from(schema.cron).where(eq(schema.cron.enabled, 1)).all()
+    const v3Dispatch = process.env.FLEET_V3_MODE === 'dispatch'
     for (const row of rows) {
+      if (v3Dispatch && row.id.startsWith('pulse:')) continue
       const since = row.lastRunAt ?? row.createdAt
       // A row with neither -- created before migration 6 backfilled zero -- has
       // no meaningful window, and treating epoch 0 as the anchor would report
@@ -503,7 +505,15 @@ export class Scheduler {
     this.problems.clear()
 
     const rows = this.deps.db.select().from(schema.cron).where(eq(schema.cron.enabled, 1)).all()
+    // P10 v3: in dispatch mode the event pipeline is the sole driver of pulse rows. The rows stay
+    // enabled (they are the operator's per-board switch that v3 admission reads), but the legacy
+    // timer must not fire them a second time.
+    const v3Dispatch = process.env.FLEET_V3_MODE === 'dispatch'
     for (const row of rows) {
+      if (v3Dispatch && row.id.startsWith('pulse:')) {
+        this.deps.log.info(`cron ${row.name}: legacy timer disabled (v3 dispatch drives this row)`)
+        continue
+      }
       const problem = scheduleProblem(row.schedule, row.timezone)
       if (problem !== null) {
         this.problems.set(row.id, problem)
