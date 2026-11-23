@@ -3,9 +3,14 @@
  * low-frequency timer. Pure code, zero tokens. `record` mode runs alongside the legacy pulse layer
  * and only records decisions; `dispatch` mode is wired in S3.
  */
+import { admit } from './admission.js'
+import { buildContext } from './context.js'
+import type { ContextDeps } from './context.js'
 import { runConsumer, type Admit } from './consume.js'
 import { fireDue, refreshDeadlines } from './deadlines.js'
 import { runIntake } from './intake.js'
+import { requestAiTurn } from './request.js'
+import type { RequestDeps } from './request.js'
 import type { Db } from '../db/index.js'
 
 export interface V3PipelineDeps {
@@ -18,13 +23,29 @@ export interface V3PipelineDeps {
   log?: ((message: string) => void) | undefined
   now?: (() => number) | undefined
   intakeMs?: number | undefined
-  /** S3: the eight-gate admission used when mode === 'dispatch'. */
-  admit?: Admit | undefined
+  /** dispatch mode: the scheduler behind the single AI door */
+  scheduler?: RequestDeps['scheduler'] | undefined
+  /** dispatch mode: admission context source (budgets, enabled, concurrency, cooldown) */
+  context?: Omit<ContextDeps, 'db' | 'baseUrl' | 'apiKey'> | undefined
 }
 
 export const startV3Pipeline = (deps: V3PipelineDeps): (() => void) => {
   const intervalMs = deps.intakeMs ?? 20_000
   let tick = 0
+  const decide: Admit | undefined =
+    deps.mode === 'dispatch' && deps.scheduler !== undefined && deps.context !== undefined
+      ? async (row) => {
+          const ctxDeps: ContextDeps = { db: deps.db, baseUrl: deps.baseUrl, apiKey: deps.apiKey, ...deps.context }
+          const built = await buildContext(ctxDeps, row)
+          const first = admit(row, built.ctx, { duplicatePending: built.duplicatePending, mine: built.mine })
+          if (!first.ok) return first
+          const out = await requestAiTurn(
+            { db: deps.db, scheduler: deps.scheduler, buildContext: async () => built, now: deps.now, log: deps.log },
+            row,
+          )
+          return { ok: out.ok, reason: out.reason }
+        }
+      : undefined
   const timer = setInterval(() => {
     tick += 1
     void runIntake({ db: deps.db, baseUrl: deps.baseUrl, apiKey: deps.apiKey, boards: deps.boards, now: deps.now })
@@ -42,7 +63,7 @@ export const startV3Pipeline = (deps: V3PipelineDeps): (() => void) => {
           .catch((error) => deps.log?.(`deadline refresh error ${boardId}: ${String(error)}`))
       }
     }
-    void runConsumer({ db: deps.db, now: deps.now, admit: deps.mode === 'dispatch' ? deps.admit : undefined, log: deps.log })
+    void runConsumer({ db: deps.db, now: deps.now, admit: decide, log: deps.log })
       .catch((error) => deps.log?.(`consumer error: ${String(error)}`))
   }, intervalMs)
   timer.unref?.()

@@ -3,9 +3,11 @@
  * the eight-gate admission is applied twice (I2 double gate), then the run is dispatched with the
  * card id pointed into the prompt (点名制). There is no force path.
  */
+import { eq } from 'drizzle-orm'
 import { admit, roleForKind } from './admission.js'
 import type { AdmissionContext, Role } from './admission.js'
 import type { QueueRow } from './consume.js'
+import { pulseState } from '../db/schema.js'
 import type { Db } from '../db/index.js'
 
 export const cronIdFor = (boardId: string, role: Role): string => `pulse:${boardId}:${role}`
@@ -48,6 +50,11 @@ export const requestAiTurn = async (deps: RequestDeps, row: QueueRow): Promise<R
 
   const result = await deps.scheduler.attempt(cronId, false, { cardId: row.cardId })
   const reason = result.ran ? 'dispatched' : (result.skipped ?? result.message ?? 'unknown')
-  void now
+  // remember the dispatch for the cooldown gate
+  const dispatchKey = `dispatch:${row.boardId}:${role}:${row.kind}`
+  const at = (deps.now ?? Date.now)()
+  const existing = deps.db.select().from(pulseState).where(eq(pulseState.key, dispatchKey)).get()
+  if (existing === undefined) deps.db.insert(pulseState).values({ key: dispatchKey, value: String(at) }).onConflictDoNothing().run()
+  else deps.db.update(pulseState).set({ value: String(at) }).where(eq(pulseState.key, dispatchKey)).run()
   return { ok: result.ran, reason, runId: result.runId, state: result.state }
 }
