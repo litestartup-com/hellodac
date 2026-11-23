@@ -23,6 +23,7 @@ test('conditionOf: mapping', () => {
   assert.equal(conditionOf(task({ status: 'testing', verdict: '' })), 'testing-no-verdict')
   assert.equal(conditionOf(task({ status: 'testing', verdict: 'pass' })), null)
   assert.equal(conditionOf(task({ status: 'doing', assignee_id: 'w', updated: '2026-01-01T00:00:00Z' })), 'doing-stale')
+  assert.equal(conditionOf(task({ id: 'fleet-status-dac', status: 'doing', assignee_id: 'w' })), null)
 })
 
 test('refresh: seeds a window, re-arms on change, clears when the condition is gone', async () => {

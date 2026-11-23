@@ -70,3 +70,18 @@ test('opToKind: mapping', () => {
   assert.equal(opToKind('task.set_capsule', {}), null)
 })
 
+
+test('intake: telemetry cards never become queue rows (I10)', async () => {
+  const db = mkDb()
+  const r = await runIntake({
+    db, baseUrl: 'http://b', apiKey: 'k', boards: { dac: 'dac' },
+    fetchOps: async () => ops([
+      { seq: 1, op: 'task.add', ref_id: 'fleet-status-dac' },
+      { seq: 2, op: 'task.add', ref_id: 'backup-heartbeat' },
+      { seq: 3, op: 'task.add', ref_id: 'real-card' },
+    ]),
+  })
+  assert.equal(r[0]?.queued, 1)
+  const rows = db.select().from(decisionQueue).all()
+  assert.deepEqual(rows.map((x) => x.cardId), ['real-card'])
+})

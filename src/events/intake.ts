@@ -21,6 +21,10 @@ export interface IntakeDeps {
 /** Ops that change card state. Everything else (task.edit, task.set_capsule, ...) is content. */
 const TRANSITION_OPS = new Set(['task.add', 'task.claim', 'task.move', 'task.set_verdict', 'task.assign', 'task.rm'])
 
+/** I10: telemetry/status cards never become work — they exist for humans, not for agents. */
+export const isTelemetryCard = (cardId: string): boolean =>
+  cardId.startsWith('fleet-status-') || cardId === 'backup-heartbeat'
+
 export const opToKind = (op: string, payload: Record<string, unknown> | undefined): string | null => {
   if (op === 'task.add') return 'todo.new'
   if (op === 'task.claim') return 'claimed'
@@ -56,6 +60,8 @@ export const runIntake = async (deps: IntakeDeps): Promise<IntakeResult[]> => {
 
     let queued = 0
     for (const op of ops) {
+      const cardId = op.ref_id ?? ''
+      if (cardId !== '' && isTelemetryCard(cardId)) continue
       const kind = TRANSITION_OPS.has(op.op) ? opToKind(op.op, op.payload) : null
       if (kind === null) continue
       const isNewWork = kind === 'todo.new' || kind === 'testing.new' || kind === 'doing.return' || kind === 'verdict'

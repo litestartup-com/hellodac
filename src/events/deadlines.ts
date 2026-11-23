@@ -10,6 +10,7 @@ import { fetchKanbanBoard } from '../board/kanban.js'
 import type { KanbanTask } from '../board/kanban.js'
 import type { Db } from '../db/index.js'
 import { deadline, decisionQueue } from '../db/schema.js'
+import { isTelemetryCard } from './intake.js'
 
 export interface DeadlineDeps {
   db: Db
@@ -37,8 +38,9 @@ const LEVEL_WINDOW: Record<number, number> = { 2: HOUR, 3: 3 * HOUR }
 export const fingerprintOf = (t: KanbanTask): string =>
   `${t.status}|${t.assignee_id ?? ''}|${t.verdict ?? ''}|${t.updated ?? ''}`
 
-/** The condition a card currently violates, or null when it is healthy. */
+/** The condition a card currently violates, or null when it is healthy. I10: telemetry cards never apply. */
 export const conditionOf = (t: KanbanTask): string | null => {
+  if (isTelemetryCard(t.id)) return null
   if (t.status === 'todo' && (t.assignee_id ?? '') === '') return 'todo-unclaimed'
   if (t.status === 'testing' && (t.verdict ?? '').trim() === '') return 'testing-no-verdict'
   if (t.status === 'doing' && (t.assignee_id ?? '') !== '') {
