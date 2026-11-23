@@ -1,4 +1,5 @@
-import { integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { sql } from 'drizzle-orm'
 
 /**
  * Eight tables, none of which holds business data.
@@ -405,3 +406,45 @@ export const hookDelivery = sqliteTable(
   },
   (table) => ({ pk: primaryKey({ columns: [table.hookId, table.delivery] }) }),
 )
+
+
+// ---------------------------------------------------------------------------
+// P10 v3 event-driven scheduling (PLAN-20261123-02): decision queue + deadline ledger.
+// Manager-side bookkeeping only ("草稿纸"): always rebuildable from the board, never a second truth.
+// ---------------------------------------------------------------------------
+
+export const decisionQueue = sqliteTable('decision_queue', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  project: text('project').notNull(),
+  boardId: text('board_id').notNull(),
+  cardId: text('card_id').notNull().default(''),
+  kind: text('kind').notNull(), // todo.new | testing.new | verdict | doing.return | blocked | sla:*
+  priority: integer('priority').notNull().default(0), // 0 new work, 1 escalation/sla, 2 notify
+  source: text('source').notNull().default('board'), // board | sla | reconcile
+  opSeq: integer('op_seq'), // board op seq; unique per board (idempotency)
+  fingerprint: text('fingerprint'),
+  attempts: integer('attempts').notNull().default(0),
+  nextEligibleAt: integer('next_eligible_at').notNull(),
+  status: text('status').notNull().default('pending'), // pending | consumed | dropped
+  reason: text('reason'),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+}, (t) => [
+  uniqueIndex('decision_queue_op').on(t.boardId, t.opSeq).where(sql`${t.opSeq} IS NOT NULL`),
+  index('decision_queue_eligible').on(t.status, t.nextEligibleAt, t.priority),
+])
+
+export const deadline = sqliteTable('deadline', {
+  project: text('project').notNull(),
+  boardId: text('board_id').notNull(),
+  cardId: text('card_id').notNull(),
+  kind: text('kind').notNull(), // todo-unclaimed | testing-no-verdict | doing-stale
+  level: integer('level').notNull().default(1),
+  dueAt: integer('due_at').notNull(),
+  fingerprint: text('fingerprint').notNull(),
+  createdAt: integer('created_at').notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.boardId, t.cardId, t.kind] }),
+  index('deadline_due').on(t.dueAt),
+])
+

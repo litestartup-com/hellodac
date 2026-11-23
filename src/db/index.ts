@@ -495,7 +495,41 @@ const MIGRATIONS: readonly string[][] = [
     )`,
     `CREATE INDEX IF NOT EXISTS notification_outbox_pending ON notification_outbox(sent_at, created_at)`,
   ],
-]
+
+  // 26 -- P10 v3 event-driven scheduling: decision queue + deadline ledger (PLAN-20261123-02)
+  [
+    `CREATE TABLE IF NOT EXISTS decision_queue (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project TEXT NOT NULL,
+      board_id TEXT NOT NULL,
+      card_id TEXT NOT NULL DEFAULT '',
+      kind TEXT NOT NULL,
+      priority INTEGER NOT NULL DEFAULT 0,
+      source TEXT NOT NULL DEFAULT 'board',
+      op_seq INTEGER,
+      fingerprint TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      next_eligible_at INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      reason TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS decision_queue_op ON decision_queue(board_id, op_seq) WHERE op_seq IS NOT NULL`,
+    `CREATE INDEX IF NOT EXISTS decision_queue_eligible ON decision_queue(status, next_eligible_at, priority)`,
+    `CREATE TABLE IF NOT EXISTS deadline (
+      project TEXT NOT NULL,
+      board_id TEXT NOT NULL,
+      card_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      level INTEGER NOT NULL DEFAULT 1,
+      due_at INTEGER NOT NULL,
+      fingerprint TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (board_id, card_id, kind)
+    )`,
+    `CREATE INDEX IF NOT EXISTS deadline_due ON deadline(due_at)`,
+  ],]
 
 export interface OpenDbResult {
   db: Db
@@ -531,3 +565,4 @@ export const openDb = (path: string): OpenDbResult => {
 }
 
 export { schema }
+
