@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { openDb } from '../db/index.js'
-import { cron, decisionQueue } from '../db/schema.js'
+import { agent, cron, decisionQueue } from '../db/schema.js'
 import type { AdmissionContext } from './admission.js'
 import type { QueueRow } from './consume.js'
 import { cronIdFor, requestAiTurn } from './request.js'
@@ -75,6 +75,7 @@ test('cronIdFor: pulse ids per board and role', () => {
 
 test('requestAiTurn: mirrors the outcome onto the switch row for the schedules page', async () => {
   const db = openDb(':memory:').db
+  db.insert(agent).values({ id: 'kanban-dev-1', name: 'kanban-dev-1', workspacePath: '/tmp/w', endpoint: 'w', createdAt: 0 }).run()
   db.insert(cron).values({ id: 'pulse:dac:worker', name: 'pulse worker · dac', agentId: 'kanban-dev-1', schedule: '*/10 * * * *', timezone: 'UTC', enabled: 1, prompt: 'p', consecutiveFailures: 0, createdAt: 0 }).run()
   db.insert(decisionQueue).values(row()).run()
   const deps = {
