@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { and, eq } from 'drizzle-orm'
 import { openDb } from '../db/index.js'
 import { deadline, decisionQueue } from '../db/schema.js'
 import type { KanbanTask } from '../board/kanban.js'
