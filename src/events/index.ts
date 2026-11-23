@@ -9,6 +9,7 @@ import type { ContextDeps } from './context.js'
 import { runConsumer, type Admit } from './consume.js'
 import { fireDue, refreshDeadlines } from './deadlines.js'
 import { runIntake } from './intake.js'
+import { latchBlocked } from './latch.js'
 import { requestAiTurn } from './request.js'
 import type { RequestDeps } from './request.js'
 import type { Db } from '../db/index.js'
@@ -37,6 +38,11 @@ export const startV3Pipeline = (deps: V3PipelineDeps): (() => void) => {
   const decide: Admit | undefined =
     deps.mode === 'dispatch' && scheduler !== undefined && context !== undefined
       ? async (row) => {
+          // S4: no-progress latch — code moves the card, never a model.
+          if (row.kind === 'sla:blocked') {
+            const latch = await latchBlocked({ baseUrl: deps.baseUrl, apiKey: deps.apiKey, now: deps.now }, row)
+            return { ok: false, reason: latch.moved ? 'latched' : `latch skipped: ${latch.reason}` }
+          }
           const ctxDeps: ContextDeps = { db: deps.db, baseUrl: deps.baseUrl, apiKey: deps.apiKey, ...context }
           const built = await buildContext(ctxDeps, row)
           const first = admit(row, built.ctx, { duplicatePending: built.duplicatePending, mine: built.mine })
