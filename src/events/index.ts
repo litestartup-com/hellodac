@@ -32,15 +32,17 @@ export interface V3PipelineDeps {
 export const startV3Pipeline = (deps: V3PipelineDeps): (() => void) => {
   const intervalMs = deps.intakeMs ?? 20_000
   let tick = 0
+  const scheduler = deps.scheduler
+  const context = deps.context
   const decide: Admit | undefined =
-    deps.mode === 'dispatch' && deps.scheduler !== undefined && deps.context !== undefined
+    deps.mode === 'dispatch' && scheduler !== undefined && context !== undefined
       ? async (row) => {
-          const ctxDeps: ContextDeps = { db: deps.db, baseUrl: deps.baseUrl, apiKey: deps.apiKey, ...deps.context }
+          const ctxDeps: ContextDeps = { db: deps.db, baseUrl: deps.baseUrl, apiKey: deps.apiKey, ...context }
           const built = await buildContext(ctxDeps, row)
           const first = admit(row, built.ctx, { duplicatePending: built.duplicatePending, mine: built.mine })
           if (!first.ok) return first
           const out = await requestAiTurn(
-            { db: deps.db, scheduler: deps.scheduler, buildContext: async () => built, now: deps.now, log: deps.log },
+            { db: deps.db, scheduler, buildContext: async () => built, now: deps.now, log: deps.log },
             row,
           )
           return { ok: out.ok, reason: out.reason }

@@ -34,7 +34,6 @@ export interface RequestDeps {
 export interface RequestOutcome { ok: boolean; reason: string; runId: string | null; state: string | null }
 
 export const requestAiTurn = async (deps: RequestDeps, row: QueueRow): Promise<RequestOutcome> => {
-  const now = (deps.now ?? Date.now)()
   const built = await deps.buildContext(row)
 
   const first = admit(row, built.ctx, { duplicatePending: built.duplicatePending, mine: built.mine })
