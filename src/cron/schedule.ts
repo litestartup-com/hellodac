@@ -123,6 +123,9 @@ export const scheduleProblem = (pattern: string, timezone: string): string | nul
 
 type CronRow = typeof schema.cron.$inferSelect
 
+export const pointedPrompt = (cardId: string, base: string): string =>
+  `本回合目标卡：${cardId}。先读该卡并确认它仍符合领取/评审条件；符合才行动，不符合就报告并结束本回合。\n\n${base}`
+
 export class Scheduler {
   private readonly jobs = new Map<string, Cron>()
   /**
@@ -271,7 +274,7 @@ export class Scheduler {
    * `force` is the "run it now" button: it ignores both the enabled flag and the
    * budget, because you asked for this one explicitly and are watching it.
    */
-  async attempt(cronId: string, force = false): Promise<CronAttempt> {
+  async attempt(cronId: string, _force = false, opts: { cardId?: string } = {}): Promise<CronAttempt> {
     const row = this.row(cronId)
     if (row === undefined) {
       return { cronId, ran: false, skipped: 'misconfigured', runId: null, state: 'missed', message: 'no such schedule' }
@@ -291,7 +294,8 @@ export class Scheduler {
     // Re-read rather than trust what was captured at load: the job may have been
     // switched off in the minutes since, and firing it then would ignore the
     // operator's most recent instruction.
-    if (!force && row.enabled !== 1) {
+    // P10 v3 (I6): the operator's switch is absolute -- force (manual/dispatcher) no longer bypasses it.
+    if (row.enabled !== 1) {
       return { cronId, ran: false, skipped: 'disabled', runId: null, state: 'missed', message: 'schedule is disabled' }
     }
 
@@ -355,10 +359,9 @@ export class Scheduler {
       return skip('misconfigured', `endpoint "${agent.endpoint}" has no upstream client`)
     }
 
-    if (!force) {
-      const blocked = this.budgetBlock(agent.projectId ?? null)
-      if (blocked !== null) return skip(blocked.reason, blocked.message)
-    }
+    // P10 v3 (I2): budget applies to manual and forced runs too -- no exemption.
+    const blocked = this.budgetBlock(agent.projectId ?? null)
+    if (blocked !== null) return skip(blocked.reason, blocked.message)
 
     const run = this.deps.runTurn ?? runAgent
     // P1: pulses are turns too, so they obey the same per-agent session slots as dispatches. A pulse that
@@ -387,7 +390,7 @@ export class Scheduler {
     const input = {
       agent,
       upstream,
-      prompt: row.prompt,
+      prompt: opts.cardId !== undefined ? pointedPrompt(opts.cardId, row.prompt) : row.prompt,
       trigger: 'cron' as const,
       cronId: row.id,
       // P10: one session per (agent, project) -- reuse the last successful session of this schedule so

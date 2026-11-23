@@ -390,10 +390,11 @@ test('run-now overrides both the disabled flag and the budget', async () => {
       },
     }),
   )
-  // You asked for this one explicitly and are watching it happen; the budget
-  // guards unattended spend, not your own hands.
+  // P10 v3 (I2/I6): force no longer bypasses the switch or the budget -- the
+  // 2026-11-23 incident burned  because a forced path skipped both guards.
   const result = await s.attempt('c1', true)
-  assert.equal(called, true)
-  assert.equal(result.ran, true)
+  assert.equal(called, false)
+  assert.equal(result.ran, false)
+  assert.equal(result.skipped, 'disabled')
   s.stop()
 })
