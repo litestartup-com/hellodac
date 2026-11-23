@@ -5,7 +5,7 @@ import cookie from '@fastify/cookie'
 import rateLimit from '@fastify/rate-limit'
 import fastifyStatic from '@fastify/static'
 import Fastify, { type FastifyReply } from 'fastify'
-import { desc, isNull } from 'drizzle-orm'
+import { desc, eq, isNull } from 'drizzle-orm'
 import { loadConfig } from './config.js'
 import { openDb, schema } from './db/index.js'
 import { backupNow } from './backup.js'
@@ -566,7 +566,8 @@ const main = async (): Promise<void> => {
   startEventDispatcher({ db, config, scheduler, log: app.log })
 
   // P10 v3 (PLAN-20261123-02): event-driven pipeline. record = run alongside the legacy pulse
-  // layer and log decisions only (no dispatch); dispatch is wired in S3.
+  // layer and log decisions only (no dispatch); dispatch drives every AI turn through
+  // requestAiTurn's eight gates.
   const v3Mode = process.env.FLEET_V3_MODE ?? 'off'
   if (v3Mode === 'record' || v3Mode === 'dispatch') {
     const v3Boards: Record<string, string> = {}
@@ -577,8 +578,52 @@ const main = async (): Promise<void> => {
     const v3Base = process.env.KANBAN_BASE_URL ?? ''
     const v3Key = process.env.KANBAN_API_KEY ?? ''
     if (v3Base !== '' && v3Key !== '' && Object.keys(v3Boards).length > 0) {
+      const roleName: Record<string, string> = { worker: 'dev', reviewer: 'reviewer', manager: 'brain' }
+      const agentFor = (project: string, role: string): string | null => {
+        const want = roleName[role] ?? role
+        for (const [agentId, spec] of Object.entries(config.agents)) {
+          if (spec.projectId === project && spec.role === want) return agentId
+        }
+        return null
+      }
+      const budgetUsd = (name: string, fallback: number): number => {
+        const raw = Number(process.env[name])
+        return Number.isFinite(raw) && raw > 0 ? raw : fallback
+      }
       app.log.info(`v3: starting ${v3Mode} pipeline on ${Object.keys(v3Boards).length} board(s)`)
-      startV3Pipeline({ db, baseUrl: v3Base, apiKey: v3Key, boards: v3Boards, mode: v3Mode, log: (m: string) => app.log.info(`v3: ${m}`) })
+      startV3Pipeline({
+        db,
+        baseUrl: v3Base,
+        apiKey: v3Key,
+        boards: v3Boards,
+        mode: v3Mode,
+        log: (m: string) => app.log.info(`v3: ${m}`),
+        scheduler: v3Mode === 'dispatch' ? scheduler : undefined,
+        context: v3Mode === 'dispatch'
+          ? {
+              budgets: {
+                globalDailyUsd: budgetUsd('FLEET_V3_GLOBAL_USD', 20),
+                projectDailyUsd: budgetUsd('FLEET_V3_PROJECT_USD', 5),
+                hourlyUsd: budgetUsd('FLEET_V3_HOURLY_USD', 1),
+              },
+              cooldownMs: budgetUsd('FLEET_V3_COOLDOWN_MS', 600_000),
+              maxInflight: 2,
+              maxPerAgentInflight: 2,
+              maxNoProgress: 3,
+              agentFor,
+              enabled: (project: string, role: string) => {
+                const boardId = v3Boards[project]
+                if (boardId === undefined) return false
+                const row = db.select().from(schema.cron).where(eq(schema.cron.id, `pulse:${boardId}:${roleName[role] ?? role}`)).get()
+                return row !== undefined && row.enabled === 1
+              },
+              mineFor: (row, task) => {
+                const agentId = agentFor(row.project, 'worker')
+                return agentId !== null && task.assignee_id === agentId
+              },
+            }
+          : undefined,
+      })
     } else {
       app.log.warn(`v3: FLEET_V3_MODE=${v3Mode} but base/boards missing (boards=${Object.keys(v3Boards).length}, base=${v3Base !== ''}, key=${v3Key !== ''})`)
     }
