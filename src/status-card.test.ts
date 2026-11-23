@@ -2,7 +2,6 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { KanbanTask } from './board/kanban.js'
 import { statusCardText, statusCardId, summarizeBoard } from './status-card.js'
-
 const task = (over: Partial<KanbanTask>): KanbanTask => ({ id: 'x', title: 'x', status: 'todo', updated: '2026-11-18T01:00:00Z', ...over })
 
 test('P10: the situation card counts in-flight, waiting and today output', () => {
@@ -32,4 +31,12 @@ test('P10: an empty board still reads cleanly', () => {
 test('P10: the card id is per project', () => {
   assert.equal(statusCardId('dac'), 'fleet-status-dac')
   assert.equal(statusCardId('kb'), 'fleet-status-kb')
+})
+
+
+test('statusCardText: spend line only when provided', () => {
+  const base = statusCardText({ doing: ['a'], testing: 1, doneToday: 1 })
+  assert.ok(!base.includes('花费'))
+  const withSpend = statusCardText({ doing: ['a'], testing: 1, doneToday: 1 }, null, { todayUsd: 2.5, hourUsd: 0.75 })
+  assert.match(withSpend, /花费：今日 \$2\.50 ｜ 近 1h \$0\.75/)
 })

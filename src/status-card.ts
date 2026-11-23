@@ -22,11 +22,12 @@ export const summarizeBoard = (tasks: KanbanTask[], today: string): StatusCounts
   doneToday: tasks.filter((t) => t.status === 'done' && (t.updated ?? '').slice(0, 10) === today).length,
 })
 
-export const statusCardText = (counts: StatusCounts, note?: string | null): string =>
+export const statusCardText = (counts: StatusCounts, note?: string | null, spend?: { todayUsd: number; hourUsd: number } | null): string =>
   [
     `在飞：${counts.doing.length} 张${counts.doing.length > 0 ? `（${counts.doing.slice(0, 6).join('、')}）` : ''}`,
     `待评审：${counts.testing} 张`,
     `今日产出：${counts.doneToday} 张`,
+    ...(spend === undefined || spend === null ? [] : [`花费：今日 $${spend.todayUsd.toFixed(2)} ｜ 近 1h $${spend.hourUsd.toFixed(2)}`]),
     ...(note === undefined || note === null || note === '' ? [] : [note]),
   ].join('\n')
 
