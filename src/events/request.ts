@@ -7,7 +7,7 @@ import { eq } from 'drizzle-orm'
 import { admit, roleForKind } from './admission.js'
 import type { AdmissionContext, Role } from './admission.js'
 import type { QueueRow } from './consume.js'
-import { pulseState } from '../db/schema.js'
+import { cron, pulseState } from '../db/schema.js'
 import type { Db } from '../db/index.js'
 
 export const cronIdFor = (boardId: string, role: Role): string => `pulse:${boardId}:${role}`
@@ -49,9 +49,16 @@ export const requestAiTurn = async (deps: RequestDeps, row: QueueRow): Promise<R
 
   const result = await deps.scheduler.attempt(cronId, false, { cardId: row.cardId })
   const reason = result.ran ? 'dispatched' : (result.skipped ?? result.message ?? 'unknown')
+  const at = (deps.now ?? Date.now)()
+  // Keep the operator's switch row honest: in dispatch mode the legacy timer no longer touches
+  // pulse rows, so v3 mirrors the outcome onto the row the schedules page displays.
+  deps.db
+    .update(cron)
+    .set({ lastRunAt: at, lastState: result.ran ? 'done' : 'missed' })
+    .where(eq(cron.id, cronId))
+    .run()
   // remember the dispatch for the cooldown gate
   const dispatchKey = `dispatch:${row.boardId}:${role}:${row.kind}`
-  const at = (deps.now ?? Date.now)()
   const existing = deps.db.select().from(pulseState).where(eq(pulseState.key, dispatchKey)).get()
   if (existing === undefined) deps.db.insert(pulseState).values({ key: dispatchKey, value: String(at) }).onConflictDoNothing().run()
   else deps.db.update(pulseState).set({ value: String(at) }).where(eq(pulseState.key, dispatchKey)).run()

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { openDb } from '../db/index.js'
-import { decisionQueue } from '../db/schema.js'
+import { cron, decisionQueue } from '../db/schema.js'
 import type { AdmissionContext } from './admission.js'
 import type { QueueRow } from './consume.js'
 import { cronIdFor, requestAiTurn } from './request.js'
@@ -70,4 +70,21 @@ test('cronIdFor: pulse ids per board and role', () => {
   assert.equal(cronIdFor('dac', 'worker'), 'pulse:dac:worker')
   assert.equal(cronIdFor('kb', 'reviewer'), 'pulse:kb:reviewer')
   assert.equal(cronIdFor('ls', 'manager'), 'pulse:ls:manager')
+})
+
+
+test('requestAiTurn: mirrors the outcome onto the switch row for the schedules page', async () => {
+  const db = openDb(':memory:').db
+  db.insert(cron).values({ id: 'pulse:dac:worker', name: 'pulse worker · dac', agentId: 'kanban-dev-1', schedule: '*/10 * * * *', timezone: 'UTC', enabled: 1, prompt: 'p', consecutiveFailures: 0, createdAt: 0 }).run()
+  db.insert(decisionQueue).values(row()).run()
+  const deps = {
+    db,
+    scheduler: { attempt: async () => ({ ran: true, skipped: null, runId: 'r1', state: 'done', message: null }) },
+    buildContext: async () => ({ ctx: ctx(), duplicatePending: false, mine: true }),
+    now: () => 1_000_000,
+  }
+  await requestAiTurn(deps, row())
+  const c = db.select().from(cron).all()[0]
+  assert.equal(c?.lastState, 'done')
+  assert.equal(c?.lastRunAt, 1_000_000)
 })
