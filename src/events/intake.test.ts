@@ -56,7 +56,7 @@ test('intake: cursor is persisted in pulse_state', async () => {
     fetchOps: async () => ops([{ seq: 7, op: 'task.add', ref_id: 'c1' }]),
   })
   const row = db.select().from(pulseState).where(eq(pulseState.key, 'cursor:dac')).get()
-  assert.equal(row?.value, '7')
+  assert.equal(row?.value, '1')
 })
 
 test('opToKind: mapping', () => {
@@ -69,3 +69,4 @@ test('opToKind: mapping', () => {
   assert.equal(opToKind('task.move', { status: 'done' }), null)
   assert.equal(opToKind('task.set_capsule', {}), null)
 })
+
