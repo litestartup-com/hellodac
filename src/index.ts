@@ -43,6 +43,7 @@ import { registerCronRoutes } from './routes/cron.js'
 import { ensurePulses } from './pulse.js'
 import { startEventCollector } from './pulse/collector.js'
 import { startEventDispatcher } from './pulse/dispatcher.js'
+import { startV3Pipeline } from './events/index.js'
 import { startIdleReaper } from './nodes/idle.js'
 import { makePulseGate } from './pulse-gate.js'
 import { writeStatusCards } from './status-card.js'
@@ -563,6 +564,25 @@ const main = async (): Promise<void> => {
   app.log.info('pulse: wiring collector + dispatcher')
   startEventCollector({ db, config, log: app.log })
   startEventDispatcher({ db, config, scheduler, log: app.log })
+
+  // P10 v3 (PLAN-20261123-02): event-driven pipeline. record = run alongside the legacy pulse
+  // layer and log decisions only (no dispatch); dispatch is wired in S3.
+  const v3Mode = process.env.FLEET_V3_MODE ?? 'off'
+  if (v3Mode === 'record' || v3Mode === 'dispatch') {
+    const v3Boards: Record<string, string> = {}
+    for (const [projectId, spec] of Object.entries(config.projects ?? {})) {
+      const boardId = spec.boardId
+      if (boardId !== undefined && boardId !== '') v3Boards[projectId] = boardId
+    }
+    const v3Base = process.env.KANBAN_BASE_URL ?? ''
+    const v3Key = process.env.KANBAN_API_KEY ?? ''
+    if (v3Base !== '' && v3Key !== '' && Object.keys(v3Boards).length > 0) {
+      app.log.info(`v3: starting ${v3Mode} pipeline on ${Object.keys(v3Boards).length} board(s)`)
+      startV3Pipeline({ db, baseUrl: v3Base, apiKey: v3Key, boards: v3Boards, mode: v3Mode, log: (m: string) => app.log.info(`v3: ${m}`) })
+    } else {
+      app.log.warn(`v3: FLEET_V3_MODE=${v3Mode} but base/boards missing (boards=${Object.keys(v3Boards).length}, base=${v3Base !== ''}, key=${v3Key !== ''})`)
+    }
+  }
 
   // P4: workers idle for 60 minutes are stopped (volume kept) and started again on demand.
   startIdleReaper({
