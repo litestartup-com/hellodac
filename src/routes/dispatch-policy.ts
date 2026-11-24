@@ -6,13 +6,12 @@
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parse, stringify } from 'yaml'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, preHandlerHookHandler } from 'fastify'
 import { desc } from 'drizzle-orm'
 import { rolePolicySchema, loadConfig } from '../config.js'
 import type { AppConfig, ResolvedRolePolicy } from '../config.js'
 import type { Db } from '../db/index.js'
 import { policyChange } from '../db/schema.js'
-import { brainGate } from './internal.js'
 import { inWindow, windowLabel } from '../events/window.js'
 import type { TimeWindow } from '../events/window.js'
 
@@ -22,6 +21,8 @@ export interface PolicyDeps {
   setConfig: (next: AppConfig) => void
   db: Db
   now?: (() => number) | undefined
+  /** session-cookie gate like every other page API — the browser cannot send the brain token */
+  requireUser: preHandlerHookHandler
 }
 
 export interface PolicySnapshot {
@@ -46,7 +47,7 @@ export const mergePolicyIntoYaml = (text: string, project: string, role: 'worker
 }
 
 export const registerDispatchPolicyRoutes = (app: FastifyInstance, deps: PolicyDeps): void => {
-  const gated = { preHandler: brainGate }
+  const gated = { preHandler: deps.requireUser }
 
   app.get('/api/internal/dispatch-policy', gated, async () => {
     const config = deps.getConfig()

@@ -427,7 +427,7 @@ const main = async (): Promise<void> => {
   registerHookRoutes(app, { config, db, upstreamClients })
   registerInternalRoutes(app, config, db, upstreamClients, scheduler, agentLifecycle)
   // P10 v3: the dispatch policy API (switch + time windows per project×role, hot-reloaded).
-  registerDispatchPolicyRoutes(app, { configPath: 'manager.config.yaml', getConfig: () => config, setConfig: (next) => { config = next }, db })
+  registerDispatchPolicyRoutes(app, { configPath: 'manager.config.yaml', getConfig: () => config, setConfig: (next) => { config = next }, db, requireUser })
   // Hive P3: the node (fleet) view. Audit callback: every node operation leaves a trace.
   registerNodesRoutes(app, config, nodeSupervisors, upstreamClients, requireUser, (actor, kind, detail) =>
     recordAudit(db, { actor, kind, detail }),
