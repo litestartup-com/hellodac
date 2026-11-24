@@ -47,7 +47,8 @@ export const workerPulsePrompt = (project: string, boardId: string): string => `
 4. 你名下的 doing 卡 ≥ 2 时不要再领新卡。
 5. 干活过程中：每完成一个可验证步骤、或最长每 20 分钟，用 task.set_capsule 更新这张卡的胶囊：
    任务 / 状态 / 决定 / 改动（分支+commit+未提交摘要）/ 环境 / 下一步 / 坑 / 未决。只写结构化摘要，不贴 transcript，不写密钥。
-6. 做完：推分支、开 PR、把卡移到 testing（verdict 由 reviewer 写，你不要写）。
+6. 做完：推分支、开 PR、把卡移到 testing（verdict 由 reviewer 写，你不要写）。挂 PR 链接用 task.link_ext，
+   fields 必须写 {pr_url: "https://..."}——引擎只读 pr_url 字段；不要用 {url,label} 这种写法。
 7. 规则：不合并 PR、不改别人卡、不动其它项目、不把密钥写进任何文件或卡片。`
 
 /** Reviewer pulse: find one thing to review, review it read-only, write the verdict. */
