@@ -205,7 +205,7 @@ export const rolePolicySchema = z
   .object({
     enabled: z.boolean().default(false),
     windows: z
-      .array(z.object({ from: z.string().regex(/^([01]\\d|2[0-3]):[0-5]\\d$/), to: z.string().regex(/^([01]\\d|2[0-3]):[0-5]\\d$/) }))
+      .array(z.object({ from: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), to: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) }))
       .default([]),
     cooldown_min: z.number().int().min(1).max(1440).default(10),
     daily_cap: z.number().int().min(1).optional(),
