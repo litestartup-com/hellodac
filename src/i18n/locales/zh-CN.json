@@ -771,5 +771,6 @@
   "policy.invalid": "策略不合法",
   "policy.history": "变更历史",
   "policy.tzUtc": "窗口按 UTC 存储",
-  "policy.tzLocal": "页面按你的本地时区显示/编辑（{offset}）"
+  "policy.tzLocal": "页面按你的本地时区显示/编辑（{offset}）",
+  "policy.nextDay": "次日"
 }

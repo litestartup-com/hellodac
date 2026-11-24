@@ -47,6 +47,7 @@ test('parseWindow: rejects garbage and zero-length', () => {
 })
 
 test('windowLabel: marks cross-midnight', () => {
-  assert.equal(windowLabel({ from: '18:00', to: '09:00' }), '18:00–09:00（跨午夜）')
+  assert.equal(windowLabel({ from: '18:00', to: '09:00' }), '18:00–次日 09:00')
+  assert.equal(windowLabel({ from: '18:00', to: '00:00' }), '18:00–24:00')
   assert.equal(windowLabel({ from: '09:00', to: '12:00' }), '09:00–12:00')
 })

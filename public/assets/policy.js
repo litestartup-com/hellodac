@@ -3,6 +3,7 @@
  * 产品规则：状态用文字、语义在 label、数值即时校验、无表情、无 JSON 直出。
  */
 import { $, t, loadI18n, apiJson } from './ui.js'
+import { displayWindow, editToStorage, parseHHMM } from './policy-format.js'
 
 // Windows are stored in UTC; the page shows and edits them in the browser's local timezone.
 export const browserOffsetMinutes = () => -new Date().getTimezoneOffset()
@@ -23,15 +24,19 @@ export const shiftWindow = (w, offsetMin) => {
 const toLocal = (w) => shiftWindow(w, browserOffsetMinutes())
 const toUtc = (w) => shiftWindow(w, -browserOffsetMinutes())
 
-export const windowChipHtml = (w, idx) => `
+export const windowChipHtml = (w, idx) => {
+  const d = displayWindow(w)
+  return `
   <span class="window-chip">
-    <input type="time" value="${w.from}" data-wfrom="${idx}" aria-label="${t('policy.windowFrom')}" />
+    <input class="text-input time24" data-wfrom="${idx}" value="${d.from}" maxlength="5" inputmode="numeric" placeholder="HH:MM" aria-label="${t('policy.windowFrom')}" />
     <span class="sep">–</span>
-    <input type="time" value="${w.to}" data-wto="${idx}" aria-label="${t('policy.windowTo')}" />
+    <input class="text-input time24" data-wto="${idx}" value="${d.to}" maxlength="5" inputmode="numeric" placeholder="HH:MM" aria-label="${t('policy.windowTo')}" />
+    ${d.badge === 'next-day' ? `<span class="window-badge">${t('policy.nextDay')}</span>` : ''}
     <button type="button" class="icon-btn" data-wdel="${idx}" aria-label="${t('policy.windowRemove')}">
       <svg width="12" height="12" aria-hidden="true"><use href="#i-close" /></svg>
     </button>
   </span>`
+}
 
 export const roleRowHtml = (project, role, rp) => `
   <div class="policy-role" data-project="${project}" data-role="${role}">
@@ -89,10 +94,17 @@ const render = (s) => {
 const roleOf = (row) => ({ project: row.dataset.project, role: row.dataset.role })
 
 const collect = (row) => {
-  const windows = [...row.querySelectorAll('[data-wfrom]')]
-    .map((f) => ({ from: f.value, to: row.querySelector(`[data-wto="${f.dataset.wfrom}"]`)?.value ?? '' }))
-    .filter((w) => w.from !== '' && w.to !== '' && w.from !== w.to)
-    .map(toUtc)
+  const windows = []
+  for (const f of row.querySelectorAll('[data-wfrom]')) {
+    const toEl = row.querySelector(`[data-wto="${f.dataset.wfrom}"]`)
+    const from = (f.value ?? '').trim()
+    const to = (toEl?.value ?? '').trim()
+    if (from === '' && to === '') continue
+    const fromOk = parseHHMM(from) !== null
+    const toOk = to === '24:00' || parseHHMM(to) !== null
+    if (!fromOk || !toOk || from === to) throw new Error('bad-window')
+    windows.push(toUtc(editToStorage({ from, to })))
+  }
   return {
     enabled: row.querySelector('[data-enabled]').checked,
     windows,
@@ -135,10 +147,17 @@ const save = async () => {
   for (const { project, role } of targets) {
     const row = document.querySelector(`.policy-role[data-project="${project}"][data-role="${role}"]`)
     if (row === null) continue
+    let policy
+    try {
+      policy = collect(row)
+    } catch {
+      msg(t('policy.invalid'))
+      return
+    }
     const res = await apiJson('/api/internal/dispatch-policy', {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ project, role, policy: collect(row) }),
+      body: JSON.stringify({ project, role, policy }),
     })
     if (!res.ok) {
       msg(`${t('policy.saveFailed')}: ${res.status === 422 ? t('policy.invalid') : res.status}`)

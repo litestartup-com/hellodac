@@ -771,5 +771,6 @@
   "policy.invalid": "invalid policy",
   "policy.history": "Change history",
   "policy.tzUtc": "Windows are stored in UTC",
-  "policy.tzLocal": "display/edit in your local timezone ({offset})"
+  "policy.tzLocal": "display/edit in your local timezone ({offset})",
+  "policy.nextDay": "next-day"
 }

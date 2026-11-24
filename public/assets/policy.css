@@ -186,34 +186,18 @@
   background: var(--surface, transparent);
 }
 
-.window-chip input[type='time'] {
+.window-chip .time24 {
   border: 0;
   background: transparent;
   font: 12px/1.5 var(--font);
   color: var(--ink, inherit);
   padding: 0;
-  width: 64px;
+  width: 56px;
 }
 
-.window-chip .sep {
-  color: var(--muted, #6b7280);
-}
-
-/* 变更历史：等宽时间 + 路径 */
-.policy-history-row {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  padding: 8px 2px;
-  font-size: 12px;
-}
-
-.policy-history-row .mono {
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-variant-numeric: tabular-nums;
+.window-badge {
+  color: var(--ok);
+  font-size: 11px;
   white-space: nowrap;
 }
 
-@media (max-width: 720px) {
-  .policy-stats { grid-template-columns: 1fr; }
-}

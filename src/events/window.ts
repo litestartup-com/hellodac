@@ -46,8 +46,13 @@ export const inWindow = (windows: readonly TimeWindow[], now: Date): boolean => 
   return false
 }
 
-/** human-readable form for the UI, e.g. "18:00–09:00（跨午夜）" */
-export const windowLabel = (w: TimeWindow): string => `${w.from}–${w.to}${(parseWindow(w)?.cross ?? false) ? '（跨午夜）' : ''}`
+/** human-readable form for the UI: 24-hour, midnight end shown as 24:00, cross-midnight annotated */
+export const windowLabel = (w: TimeWindow): string => {
+  const p = parseWindow(w)
+  if (p === null) return `${w.from}–${w.to}`
+  if (p.cross) return w.to === '00:00' ? `${w.from}–24:00` : `${w.from}–次日 ${w.to}`
+  return `${w.from}–${w.to}`
+}
 
 /** Shift a window by an offset in minutes and wrap it into [0, 24h). */
 const shift = (min: number, offsetMin: number): number => ((min + offsetMin) % 1440 + 1440) % 1440
