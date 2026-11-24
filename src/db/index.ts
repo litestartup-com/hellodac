@@ -529,7 +529,21 @@ const MIGRATIONS: readonly string[][] = [
       PRIMARY KEY (board_id, card_id, kind)
     )`,
     `CREATE INDEX IF NOT EXISTS deadline_due ON deadline(due_at)`,
-  ],]
+  ],
+
+  // P10 v3 dispatch policy audit (PLAN-20261123-02)
+  [
+    `CREATE TABLE IF NOT EXISTS policy_change (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      at INTEGER NOT NULL,
+      actor TEXT NOT NULL DEFAULT 'ui',
+      path TEXT NOT NULL,
+      before TEXT,
+      after TEXT
+    )`,
+    `CREATE INDEX IF NOT EXISTS policy_change_at ON policy_change(at)`,
+  ],
+]
 
 export interface OpenDbResult {
   db: Db

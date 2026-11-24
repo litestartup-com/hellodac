@@ -24,6 +24,7 @@ import { registerAuditRoutes } from './routes/audit.js'
 import { registerApiKeyRoutes } from './routes/keys.js'
 import { registerServiceRoutes } from './routes/services.js'
 import { registerServiceEditorRoutes } from './routes/config-services.js'
+import { registerDispatchPolicyRoutes } from './routes/dispatch-policy.js'
 import { registerProjectStatusRoutes } from './routes/project-status.js'
 import { registerProjectRoutes } from './routes/projects.js'
 import { registerProjectAgentsRoutes } from './routes/project-agents.js'
@@ -69,7 +70,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const publicDir = join(here, '..', 'public')
 
 const main = async (): Promise<void> => {
-  const config = loadConfig()
+  let config = loadConfig()
   const { db, applied } = openDb(config.databasePath)
 
   const app = Fastify({
@@ -424,6 +425,8 @@ const main = async (): Promise<void> => {
   // Fleet R4: signed inbound hooks (gitea events → role-targeted dispatch).
   registerHookRoutes(app, { config, db, upstreamClients })
   registerInternalRoutes(app, config, db, upstreamClients, scheduler, agentLifecycle)
+  // P10 v3: the dispatch policy API (switch + time windows per project×role, hot-reloaded).
+  registerDispatchPolicyRoutes(app, { configPath: 'manager.config.yaml', getConfig: () => config, setConfig: (next) => { config = next }, db })
   // Hive P3: the node (fleet) view. Audit callback: every node operation leaves a trace.
   registerNodesRoutes(app, config, nodeSupervisors, upstreamClients, requireUser, (actor, kind, detail) =>
     recordAudit(db, { actor, kind, detail }),

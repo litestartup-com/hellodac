@@ -201,7 +201,7 @@ const pricingSchema = z.object({
  * kanban board id (GLOSSARY §1: one board, one Gitea org and one directory share a single id).
  * Strict: a wrong field name in the source of truth must error, not vanish silently.
  */
-const rolePolicySchema = z
+export const rolePolicySchema = z
   .object({
     enabled: z.boolean().default(false),
     windows: z

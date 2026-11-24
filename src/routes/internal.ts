@@ -61,7 +61,7 @@ const isPrivateSource = (ip: string): boolean => {
 
 // An async hook uses fastify's async-specific type: preHandlerHookHandler is signed as returning void (it is for
 // callback-style hooks), and marking an async function with it hides "a promise returned to someone who does not await it" from the linter.
-const brainGate: preHandlerAsyncHookHandler = async (request, reply) => {
+export const brainGate: preHandlerAsyncHookHandler = async (request, reply) => {
   // Hive plan 2 P6: trust the "directly connected peer" rather than forwarded headers -- behind a reverse proxy
   // (nginx/Cloudflare) request.ip is the public client IP and would misjudge loopback/internal sources as public (smoke measured a 403).
   const peerIp = request.socket.remoteAddress ?? request.ip

@@ -434,6 +434,15 @@ export const decisionQueue = sqliteTable('decision_queue', {
   index('decision_queue_eligible').on(t.status, t.nextEligibleAt, t.priority),
 ])
 
+export const policyChange = sqliteTable('policy_change', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  at: integer('at').notNull(),
+  actor: text('actor').notNull().default('ui'),
+  path: text('path').notNull(),
+  before: text('before'),
+  after: text('after'),
+})
+
 export const deadline = sqliteTable('deadline', {
   project: text('project').notNull(),
   boardId: text('board_id').notNull(),
