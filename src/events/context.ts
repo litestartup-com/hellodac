@@ -10,6 +10,7 @@ import { decisionQueue, pulseState, run, usageRecord } from '../db/schema.js'
 import { currentDay, daySpend } from '../usage/store.js'
 import { roleForKind } from './admission.js'
 import type { AdmissionContext, Role } from './admission.js'
+import type { TimeWindow } from './window.js'
 import type { QueueRow } from './consume.js'
 
 const USD_TO_MICRO = 1_000_000
@@ -25,6 +26,8 @@ export interface ContextDeps {
   maxNoProgress: number
   agentFor: (project: string, role: Role) => string | null
   enabled: (project: string, role: Role) => boolean
+  /** dispatch time windows for the role; empty = always */
+  windowsFor?: ((project: string, role: Role) => readonly TimeWindow[]) | undefined
   /** which board identity counts as "mine" for worker ownership (doing.return) */
   mineFor?: ((row: QueueRow, task: KanbanTask) => boolean) | undefined
   fetchBoard?: typeof fetchKanbanBoard | undefined
@@ -84,6 +87,7 @@ export const buildContext = async (deps: ContextDeps, row: QueueRow): Promise<Bu
     now,
     tasks,
     enabled: (p: string, r: Role) => deps.enabled(p, r),
+    windows: deps.windowsFor?.(row.project, role) ?? [],
     lastDispatch: (_p: string, _r: Role, _k: string) => lastDispatch,
     cooldownMs: deps.cooldownMs,
     budgets: {

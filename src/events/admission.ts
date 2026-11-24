@@ -3,6 +3,8 @@
  * the board. I2: requestAiTurn runs it twice (double gate); there is no force path.
  */
 import type { KanbanTask } from '../board/kanban.js'
+import { inWindow } from './window.js'
+import type { TimeWindow } from './window.js'
 
 export type Role = 'worker' | 'reviewer' | 'manager'
 
@@ -11,6 +13,8 @@ export interface AdmissionContext {
   /** board snapshot for the row's board (null = board unreachable → fail closed, I8) */
   tasks: KanbanTask[] | null
   enabled: (project: string, role: Role) => boolean
+  /** the role's dispatch time windows (Asia/Shanghai); empty = always allowed */
+  windows: readonly TimeWindow[]
   /** last dispatch time for (project, role, kind); 0 = never */
   lastDispatch: (project: string, role: Role, kind: string) => number
   cooldownMs: number
@@ -73,6 +77,9 @@ export const admit = (
 
   // 1. switch
   if (!ctx.enabled(row.project, role)) return { ok: false, reason: 'disabled' }
+  // 1b. dispatch time window (Asia/Shanghai). Events are still consumed; the deadline ledger
+  // brings the work back when the window opens — nothing is lost, nothing is dispatched outside it.
+  if (!inWindow(ctx.windows, new Date(ctx.now))) return { ok: false, reason: 'window' }
   // 2. idempotency (another pending row already covers this card+kind)
   if (opts.duplicatePending) return { ok: false, reason: 'duplicate' }
   // 3. cooldown

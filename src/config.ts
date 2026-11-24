@@ -201,6 +201,17 @@ const pricingSchema = z.object({
  * kanban board id (GLOSSARY §1: one board, one Gitea org and one directory share a single id).
  * Strict: a wrong field name in the source of truth must error, not vanish silently.
  */
+const rolePolicySchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    windows: z
+      .array(z.object({ from: z.string().regex(/^([01]\\d|2[0-3]):[0-5]\\d$/), to: z.string().regex(/^([01]\\d|2[0-3]):[0-5]\\d$/) }))
+      .default([]),
+    cooldown_min: z.number().int().min(1).max(1440).default(10),
+    daily_cap: z.number().int().min(1).optional(),
+  })
+  .strict()
+
 const projectSchema = z
   .object({
     name: z.string().min(1),
@@ -219,6 +230,8 @@ const projectSchema = z
     brain_daily_budget_usd: z.number().positive().optional(),
     /** Fleet P5-7: this project's runner daily budget (overrides the global `runner.daily_budget_usd`). Absent = fall back to the global value. */
     runner_daily_budget_usd: z.number().positive().optional(),
+    /** P10 v3 dispatch policy per role. Absent policy (or role) = OFF (the safe default). */
+    policy: z.object({ worker: rolePolicySchema.optional(), reviewer: rolePolicySchema.optional() }).strict().optional(),
   })
   .strict()
 
@@ -512,6 +525,21 @@ export interface ResolvedProject {
   brainDailyBudgetMicroUsd: number | null
   /** Fleet P5-7: this project's runner daily budget in micro-USD; null = fall back to the global value. */
   runnerDailyBudgetMicroUsd: number | null
+  /** P10 v3 dispatch policy; absent/null = no policy declared (OFF, the safe default). */
+  policy?: ResolvedPolicy | null
+}
+
+/** P10 v3: per-role dispatch policy (switch + time windows + cooldown + daily cap). */
+export interface ResolvedRolePolicy {
+  enabled: boolean
+  windows: Array<{ from: string; to: string }>
+  cooldownMin: number
+  dailyCap: number | null
+}
+
+export interface ResolvedPolicy {
+  worker: ResolvedRolePolicy
+  reviewer: ResolvedRolePolicy
 }
 
 /**
@@ -843,6 +871,13 @@ export const loadConfig = (configPath = 'manager.config.yaml'): AppConfig => {
     }
   }
 
+  const resolveRolePolicy = (r: ReturnType<typeof rolePolicySchema.parse> | undefined): ResolvedRolePolicy => ({
+    enabled: r?.enabled ?? false,
+    windows: r?.windows ?? [],
+    cooldownMin: r?.cooldown_min ?? 10,
+    dailyCap: r?.daily_cap ?? null,
+  })
+
   // Fleet P2: resolve the project registry first, so agent.project_id can be validated against it.
   // Fleet R1: resolve roles first so projects/agents can validate their role ids against it.
   const roles = resolveRoles(file.roles ?? {})
@@ -861,6 +896,13 @@ export const loadConfig = (configPath = 'manager.config.yaml'): AppConfig => {
         p.brain_daily_budget_usd === undefined ? null : Math.round(p.brain_daily_budget_usd * USD_TO_MICRO),
       runnerDailyBudgetMicroUsd:
         p.runner_daily_budget_usd === undefined ? null : Math.round(p.runner_daily_budget_usd * USD_TO_MICRO),
+      policy:
+        p.policy === undefined
+          ? null
+          : {
+              worker: resolveRolePolicy(p.policy.worker),
+              reviewer: resolveRolePolicy(p.policy.reviewer),
+            },
     }
   }
 

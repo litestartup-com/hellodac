@@ -16,6 +16,7 @@ const ctx = (over: Partial<AdmissionContext> = {}): AdmissionContext => ({
   now: 1_000_000,
   tasks: [{ id: 'c1', title: 'x', status: 'todo', assignee_id: null }],
   enabled: () => true,
+  windows: [],
   lastDispatch: () => 0,
   cooldownMs: 600_000,
   budgets: { globalDailyUsd: 20, projectDailyUsd: 5, hourlyUsd: 1, spentTodayUsd: 0, spentHourUsd: 0 },

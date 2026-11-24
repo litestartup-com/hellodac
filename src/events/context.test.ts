@@ -37,6 +37,7 @@ const mkDeps = () => {
     maxNoProgress: 3,
     agentFor: (p: string, role: string) => (role === 'worker' && p === 'dac' ? 'w' : null),
     enabled: () => true,
+  windows: [],
     mineFor: () => true,
     now: () => NOW,
     fetchBoard: async () => ({ seq: 1, tasks: [{ id: 'c1', title: 'x', status: 'todo', assignee_id: null }] }),

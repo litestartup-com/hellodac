@@ -52,7 +52,7 @@ test('R7: an expired skill carried by a strict role fails the check', () => {
 test('R7: an unknown hook role and a missing project dir are reported', () => {
   const cfg = baseConfig({
     hooks: { h: { id: 'h', events: ['x'], secretEnv: 'HOOK_SECRET', role: 'ghost', prompt: 'x' } },
-    projects: { kb: { id: 'kb', name: 'kb', boardId: 'kb', boardUrl: null, giteaOrg: 'dev', programDir: '/nonexistent/kb', archived: false, brainDailyBudgetMicroUsd: null, runnerDailyBudgetMicroUsd: null } },
+    projects: { kb: { id: 'kb', name: 'kb', boardId: 'kb', boardUrl: null, giteaOrg: 'dev', programDir: '/nonexistent/kb', archived: false, brainDailyBudgetMicroUsd: null, runnerDailyBudgetMicroUsd: null, policy: null } },
   })
   const checks = runDoctor(cfg, { env: { HOOK_SECRET: 's' } as NodeJS.ProcessEnv, exists: () => false, now: () => now })
   const map = byId(checks)

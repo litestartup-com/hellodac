@@ -5,7 +5,7 @@ import cookie from '@fastify/cookie'
 import rateLimit from '@fastify/rate-limit'
 import fastifyStatic from '@fastify/static'
 import Fastify, { type FastifyReply } from 'fastify'
-import { desc, eq, isNull } from 'drizzle-orm'
+import { desc, isNull } from 'drizzle-orm'
 import { loadConfig } from './config.js'
 import { openDb, schema } from './db/index.js'
 import { backupNow } from './backup.js'
@@ -590,6 +590,13 @@ const main = async (): Promise<void> => {
         const raw = Number(process.env[name])
         return Number.isFinite(raw) && raw > 0 ? raw : fallback
       }
+      // P10 v3: the dispatch policy lives in manager.config.yaml (projects.<id>.policy.<role>),
+      // NOT in cron rows — a switch is a policy, a schedule is a schedule.
+      const policyFor = (project: string, role: string): { enabled: boolean; windows: Array<{ from: string; to: string }> } => {
+        const p = (config.projects ?? {})[project]?.policy
+        const rp = role === 'worker' ? p?.worker : role === 'reviewer' ? p?.reviewer : undefined
+        return { enabled: rp?.enabled ?? false, windows: rp?.windows ?? [] }
+      }
       app.log.info(`v3: starting ${v3Mode} pipeline on ${Object.keys(v3Boards).length} board(s)`)
       startV3Pipeline({
         db,
@@ -611,12 +618,8 @@ const main = async (): Promise<void> => {
               maxPerAgentInflight: 2,
               maxNoProgress: 3,
               agentFor,
-              enabled: (project: string, role: string) => {
-                const boardId = v3Boards[project]
-                if (boardId === undefined) return false
-                const row = db.select().from(schema.cron).where(eq(schema.cron.id, `pulse:${boardId}:${roleName[role] ?? role}`)).get()
-                return row !== undefined && row.enabled === 1
-              },
+              enabled: (project: string, role: string) => policyFor(project, role).enabled,
+              windowsFor: (project: string, role: string) => policyFor(project, role).windows,
               mineFor: (row, task) => {
                 const agentId = agentFor(row.project, 'worker')
                 return agentId !== null && task.assignee_id === agentId
