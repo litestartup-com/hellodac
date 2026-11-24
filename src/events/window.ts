@@ -1,12 +1,12 @@
 /**
- * P10 v3 dispatch policy — time windows. Times are always Asia/Shanghai (UTC+8), matching the
- * fleet's operating timezone. `from > to` means the window crosses midnight. An empty window list
- * means "always allowed".
+ * P10 v3 dispatch policy — time windows. Windows are STORED and EVALUATED in UTC (the fleet's data
+ * timezone); the UI converts to the browser's local timezone for display and editing. Times are
+ * 24-hour "HH:MM". `from > to` means the window crosses midnight.
  */
 
 export interface TimeWindow {
-  from: string // "HH:MM"
-  to: string // "HH:MM"
+  from: string // "HH:MM" (UTC)
+  to: string // "HH:MM" (UTC)
 }
 
 export interface ParsedWindow {
@@ -16,7 +16,7 @@ export interface ParsedWindow {
   cross: boolean
 }
 
-const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/
+export const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/
 
 export const parseWindow = (w: TimeWindow): ParsedWindow | null => {
   const f = HHMM.exec(w.from)
@@ -28,15 +28,12 @@ export const parseWindow = (w: TimeWindow): ParsedWindow | null => {
   return { fromMin, toMin, cross: fromMin > toMin }
 }
 
-/** minutes since Shanghai midnight for an instant */
-const shanghaiMinutes = (now: Date): number => {
-  const utcMin = now.getUTCHours() * 60 + now.getUTCMinutes()
-  return (utcMin + 8 * 60) % (24 * 60)
-}
+/** minutes since UTC midnight for an instant */
+const utcMinutes = (now: Date): number => now.getUTCHours() * 60 + now.getUTCMinutes()
 
 export const inWindow = (windows: readonly TimeWindow[], now: Date): boolean => {
   if (windows.length === 0) return true
-  const m = shanghaiMinutes(now)
+  const m = utcMinutes(now)
   for (const w of windows) {
     const p = parseWindow(w)
     if (p === null) continue // invalid entries are rejected at config validation; skip defensively
@@ -51,3 +48,25 @@ export const inWindow = (windows: readonly TimeWindow[], now: Date): boolean => 
 
 /** human-readable form for the UI, e.g. "18:00–09:00（跨午夜）" */
 export const windowLabel = (w: TimeWindow): string => `${w.from}–${w.to}${(parseWindow(w)?.cross ?? false) ? '（跨午夜）' : ''}`
+
+/** Shift a window by an offset in minutes and wrap it into [0, 24h). */
+const shift = (min: number, offsetMin: number): number => ((min + offsetMin) % 1440 + 1440) % 1440
+
+/** Convert a window between timezones (offsetMin = target − source, in minutes). */
+export const shiftWindow = (w: TimeWindow, offsetMin: number): TimeWindow => {
+  const p = parseWindow(w)
+  if (p === null) return w
+  const f = shift(p.fromMin, offsetMin)
+  const t = shift(p.toMin, offsetMin)
+  const pad = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
+  return { from: pad(f), to: pad(t) } // cross-midnight falls out naturally from f > t
+}
+
+/** Convert one UTC window into the viewer's local window (offsetMin = local − UTC). */
+export const toLocalWindow = (w: TimeWindow, offsetMin: number): TimeWindow => shiftWindow(w, offsetMin)
+
+/** Convert a local window back into UTC storage (offsetMin = local − UTC). */
+export const toUtcWindow = (w: TimeWindow, offsetMin: number): TimeWindow => shiftWindow(w, -offsetMin)
+
+/** The browser's IANA offset in minutes east of UTC. */
+export const browserOffsetMinutes = (): number => -new Date().getTimezoneOffset()

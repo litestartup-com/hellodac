@@ -81,7 +81,7 @@ export const registerDispatchPolicyRoutes = (app: FastifyInstance, deps: PolicyD
       budgets: { globalDailyUsd: envUsd('FLEET_V3_GLOBAL_USD', 20), projectDailyUsd: envUsd('FLEET_V3_PROJECT_USD', 5), hourlyUsd: envUsd('FLEET_V3_HOURLY_USD', 1) },
       projects,
       now: now.toISOString(),
-      tz: 'Asia/Shanghai',
+      tz: 'UTC',
     }
   })
 

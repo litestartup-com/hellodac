@@ -742,7 +742,6 @@
   "side.asleep": " · asleep",
   "panel.asleep": "asleep (idle; wakes on the next pulse)",
   "side.healthAsleep": "asleep (idle)",
-  "nav": {},
   "nav.policy": "Dispatch policy",
   "policy.title": "Dispatch policy",
   "policy.subtitle": "Per-project switches and time windows. Changes apply immediately and are audited.",
@@ -770,5 +769,7 @@
   "policy.saved": "Saved and applied.",
   "policy.saveFailed": "Save failed",
   "policy.invalid": "invalid policy",
-  "policy.history": "Change history"
+  "policy.history": "Change history",
+  "policy.tzUtc": "Windows are stored in UTC",
+  "policy.tzLocal": "display/edit in your local timezone ({offset})"
 }

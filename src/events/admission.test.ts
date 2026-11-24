@@ -88,12 +88,11 @@ test('roleForKind: routing', () => {
 
 
 test('gate 1b: outside the dispatch window → skip:window (nothing dispatched)', () => {
-  // Shanghai noon (04:00 UTC) with a 18:00–09:00 window → outside
-  const noon = Date.UTC(2026, 10, 23, 4, 0)
-  const v = admit(row(), ctx({ now: noon, windows: [{ from: '18:00', to: '09:00' }] }), { duplicatePending: false, mine: true })
+  // windows are UTC: the stored night band is 10:00–01:00; 09:00Z is the closed daytime band
+  const v = admit(row(), ctx({ now: Date.UTC(2026, 10, 23, 9, 0), windows: [{ from: '10:00', to: '01:00' }] }), { duplicatePending: false, mine: true })
   assert.equal(v.ok, false)
   if (!v.ok) assert.equal(v.reason, 'window')
-  // Shanghai 20:00 (12:00 UTC) → inside
-  const v2 = admit(row(), ctx({ now: Date.UTC(2026, 10, 23, 12, 0), windows: [{ from: '18:00', to: '09:00' }] }), { duplicatePending: false, mine: true })
+  // 12:00Z is inside the stored band
+  const v2 = admit(row(), ctx({ now: Date.UTC(2026, 10, 23, 12, 0), windows: [{ from: '10:00', to: '01:00' }] }), { duplicatePending: false, mine: true })
   assert.equal(v2.ok, true)
 })

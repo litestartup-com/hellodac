@@ -4,6 +4,25 @@
  */
 import { $, t, loadI18n, apiJson } from './ui.js'
 
+// Windows are stored in UTC; the page shows and edits them in the browser's local timezone.
+export const browserOffsetMinutes = () => -new Date().getTimezoneOffset()
+export const offsetLabel = () => {
+  const m = browserOffsetMinutes()
+  const sign = m >= 0 ? '+' : '−'
+  return `UTC${sign}${String(Math.abs(m) / 60).replace('.5', ':30')}`
+}
+export const shiftWindow = (w, offsetMin) => {
+  const shift = (min) => ((min + offsetMin) % 1440 + 1440) % 1440
+  const parse = (s) => {
+    const [h, m] = s.split(':').map(Number)
+    return h * 60 + m
+  }
+  const pad = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
+  return { from: pad(shift(parse(w.from))), to: pad(shift(parse(w.to))) }
+}
+const toLocal = (w) => shiftWindow(w, browserOffsetMinutes())
+const toUtc = (w) => shiftWindow(w, -browserOffsetMinutes())
+
 export const windowChipHtml = (w, idx) => `
   <span class="window-chip">
     <input type="time" value="${w.from}" data-wfrom="${idx}" aria-label="${t('policy.windowFrom')}" />
@@ -30,7 +49,7 @@ export const roleRowHtml = (project, role, rp) => `
     </div>
     <div class="policy-role-fields">
       <span class="muted small">${t('policy.windows')}</span>
-      <span class="window-list" data-windows>${(rp.windows.length === 0 ? [{ from: '', to: '' }] : rp.windows).map((w, i) => windowChipHtml(w, i)).join('')}</span>
+      <span class="window-list" data-windows>${(rp.windows.length === 0 ? [{ from: '', to: '' }] : rp.windows.map(toLocal)).map((w, i) => windowChipHtml(w, i)).join('')}</span>
       <button type="button" class="btn btn-sm" data-wadd>
         <svg width="14" height="14" aria-hidden="true"><use href="#i-add" /></svg>${t('policy.windowAdd')}
       </button>
@@ -62,7 +81,7 @@ const render = (s) => {
   $('policy-global-daily').textContent = `$${s.budgets.globalDailyUsd}`
   $('policy-project-daily').textContent = `$${s.budgets.projectDailyUsd}`
   $('policy-hourly').textContent = `$${s.budgets.hourlyUsd}`
-  $('policy-now').textContent = `${t('policy.tz')}: ${s.tz} · ${s.now}`
+  $('policy-now').textContent = `${t('policy.tz')}: ${t('policy.tzUtc')} · ${t('policy.tzLocal', { offset: offsetLabel() })} · ${s.now}`
   $('policy-projects').innerHTML = Object.entries(s.projects).map(([p, r]) => projectCardHtml(p, r)).join('')
   bind()
 }
@@ -73,6 +92,7 @@ const collect = (row) => {
   const windows = [...row.querySelectorAll('[data-wfrom]')]
     .map((f) => ({ from: f.value, to: row.querySelector(`[data-wto="${f.dataset.wfrom}"]`)?.value ?? '' }))
     .filter((w) => w.from !== '' && w.to !== '' && w.from !== w.to)
+    .map(toUtc)
   return {
     enabled: row.querySelector('[data-enabled]').checked,
     windows,

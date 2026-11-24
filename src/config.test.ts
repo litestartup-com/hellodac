@@ -460,6 +460,7 @@ test('Fleet P2: the projects section parses (snake_case -> camelCase) and an emp
       archived: true,
       brainDailyBudgetMicroUsd: null,
       runnerDailyBudgetMicroUsd: null,
+      policy: null,
     },
   })
 

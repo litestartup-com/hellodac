@@ -742,7 +742,6 @@
   "side.asleep": " · 休眠",
   "panel.asleep": "休眠中（闲置自动休眠，有活自动唤醒）",
   "side.healthAsleep": "休眠（闲置自动休眠）",
-  "nav": {},
   "nav.policy": "调度策略",
   "policy.title": "调度策略",
   "policy.subtitle": "每个项目的开关与时间段；改动即时生效并留痕。",
@@ -770,5 +769,7 @@
   "policy.saved": "已保存并生效。",
   "policy.saveFailed": "保存失败",
   "policy.invalid": "策略不合法",
-  "policy.history": "变更历史"
+  "policy.history": "变更历史",
+  "policy.tzUtc": "窗口按 UTC 存储",
+  "policy.tzLocal": "页面按你的本地时区显示/编辑（{offset}）"
 }
