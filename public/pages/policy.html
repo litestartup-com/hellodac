@@ -1,8 +1,11 @@
 <div class="wrap">
   <div class="page-head">
     <h1 class="grow">{{t:policy.title}}</h1>
-    <span class="muted small">{{t:policy.subtitle}}</span>
+    <button type="button" id="policy-save" class="btn btn-primary btn-sm">{{t:policy.save}}</button>
+    <span id="policy-save-msg" class="muted small"></span>
   </div>
+
+  <div id="banners" role="alert"></div>
 
   <section class="section">
     <div class="section-head">
@@ -10,10 +13,19 @@
       <span id="policy-mode" class="muted small"></span>
     </div>
     <div class="card">
-      <div class="grid">
-        <label>{{t:policy.globalDaily}}<input type="number" id="policy-global-daily" step="1" min="0" disabled /></label>
-        <label>{{t:policy.projectDaily}}<input type="number" id="policy-project-daily" step="1" min="0" disabled /></label>
-        <label>{{t:policy.hourly}}<input type="number" id="policy-hourly" step="0.5" min="0" disabled /></label>
+      <div class="policy-stats">
+        <div class="policy-stat">
+          <span class="policy-stat-value" id="policy-global-daily">—</span>
+          <span class="muted small">{{t:policy.globalDaily}}</span>
+        </div>
+        <div class="policy-stat">
+          <span class="policy-stat-value" id="policy-project-daily">—</span>
+          <span class="muted small">{{t:policy.projectDaily}}</span>
+        </div>
+        <div class="policy-stat">
+          <span class="policy-stat-value" id="policy-hourly">—</span>
+          <span class="muted small">{{t:policy.hourly}}</span>
+        </div>
       </div>
       <p class="muted small" id="policy-now"></p>
       <p class="muted small">{{t:policy.budgetsHint}}</p>
@@ -25,11 +37,7 @@
       <h2>{{t:policy.projects}}</h2>
       <span class="muted small">{{t:policy.projectsHint}}</span>
     </div>
-    <div id="policy-projects" class="card list"><p class="muted small">{{t:common.loading}}</p></div>
-    <div class="row-actions">
-      <button type="button" class="btn small" id="policy-save">{{t:policy.save}}</button>
-      <span class="muted small" id="policy-save-msg"></span>
-    </div>
+    <div id="policy-projects" class="policy-projects"><p class="muted small">{{t:common.loading}}</p></div>
   </section>
 
   <section class="section" id="policy-history" hidden>
