@@ -741,5 +741,37 @@
   "nodes.state.asleep": "休眠",
   "side.asleep": " · 休眠",
   "panel.asleep": "休眠中（闲置自动休眠，有活自动唤醒）",
-  "side.healthAsleep": "休眠（闲置自动休眠）"
+  "side.healthAsleep": "休眠（闲置自动休眠）",
+  "nav": {
+    "policy": "调度策略"
+  },
+  "policy": {
+    "title": "调度策略",
+    "subtitle": "每个项目的开关与时间段；改动即时生效并留痕。",
+    "global": "全局限制",
+    "budgetsHint": "全局与小时预算由环境变量（FLEET_V3_*）提供，此处仅作参考。",
+    "globalDaily": "日预算（美元）",
+    "projectDaily": "每项目日预算（美元）",
+    "hourly": "小时上限（美元）",
+    "projects": "项目",
+    "projectsHint": "开关关闭 = 该角色永不派发；时间段限定派发时段（Asia/Shanghai）。",
+    "mode": "模式",
+    "tz": "时区",
+    "worker": "Worker",
+    "reviewer": "Reviewer",
+    "inWindow": "窗口内",
+    "outWindow": "窗口外",
+    "windows": "时间段",
+    "windowFrom": "从",
+    "windowTo": "到",
+    "windowAdd": "加一段",
+    "windowRemove": "删掉这一段",
+    "cooldown": "冷却（分钟）",
+    "dailyCap": "每日上限（可空）",
+    "save": "保存",
+    "saved": "已保存并生效。",
+    "saveFailed": "保存失败",
+    "invalid": "策略不合法",
+    "history": "变更历史"
+  }
 }

@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parse, stringify } from 'yaml'
 import type { FastifyInstance } from 'fastify'
+import { desc } from 'drizzle-orm'
 import { rolePolicySchema, loadConfig } from '../config.js'
 import type { AppConfig, ResolvedRolePolicy } from '../config.js'
 import type { Db } from '../db/index.js'
@@ -68,6 +69,11 @@ export const registerDispatchPolicyRoutes = (app: FastifyInstance, deps: PolicyD
       now: now.toISOString(),
       tz: 'Asia/Shanghai',
     }
+  })
+
+  app.get('/api/internal/dispatch-policy/changes', gated, async () => {
+    const rows = deps.db.select().from(policyChange).orderBy(desc(policyChange.at)).limit(50).all()
+    return { ok: true, changes: rows.map((r) => ({ id: r.id, at: r.at, actor: r.actor, path: r.path })) }
   })
 
   app.put('/api/internal/dispatch-policy', gated, async (request, reply) => {

@@ -741,5 +741,37 @@
   "nodes.state.asleep": "asleep",
   "side.asleep": " · asleep",
   "panel.asleep": "asleep (idle; wakes on the next pulse)",
-  "side.healthAsleep": "asleep (idle)"
+  "side.healthAsleep": "asleep (idle)",
+  "nav": {
+    "policy": "Dispatch policy"
+  },
+  "policy": {
+    "title": "Dispatch policy",
+    "subtitle": "Per-project switches and time windows. Changes apply immediately and are audited.",
+    "global": "Global limits",
+    "budgetsHint": "The global and hourly budgets come from environment variables (FLEET_V3_*); they are shown for reference.",
+    "globalDaily": "Daily budget (USD)",
+    "projectDaily": "Per-project daily (USD)",
+    "hourly": "Hourly cap (USD)",
+    "projects": "Projects",
+    "projectsHint": "A switch off means the role never dispatches. A time window limits dispatch to those hours (Asia/Shanghai).",
+    "mode": "Mode",
+    "tz": "Timezone",
+    "worker": "Worker",
+    "reviewer": "Reviewer",
+    "inWindow": "Inside window",
+    "outWindow": "Outside window",
+    "windows": "Windows",
+    "windowFrom": "From",
+    "windowTo": "To",
+    "windowAdd": "Add window",
+    "windowRemove": "Remove window",
+    "cooldown": "Cooldown (min)",
+    "dailyCap": "Daily cap (optional)",
+    "save": "Save changes",
+    "saved": "Saved and applied.",
+    "saveFailed": "Save failed",
+    "invalid": "invalid policy",
+    "history": "Change history"
+  }
 }

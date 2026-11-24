@@ -46,6 +46,7 @@ export const PAGES: Record<string, PageDef> = {
   // The product name in the page title comes from src/brand.ts (change the brand/domain in one place).
   // `wide` buys these a roomier column than the old home page's reading width:
   // a month of daily bars needs it.
+  policy: { file: 'policy.html', title: `{{t:policy.title}} · ${BRAND.name}`, css: [], script: 'policy.js', contentClass: '' },
   spend: { file: 'spend.html', title: `{{t:spend.title}} · ${BRAND.name}`, css: ['spend.css'], script: 'spend.js', contentClass: 'wide' },
   // Public-edition trim (DAC v1.0.0): the cron page is retired -- the engine and /api/crons stay
   // (the internal API and a future scheduling UI can return), but it is no longer a public page.

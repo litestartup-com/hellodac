@@ -280,6 +280,7 @@ const main = async (): Promise<void> => {
   app.get<{ Params: { id: string } }>('/chat/:id', { preHandler: requirePage }, page('chat'))
   app.get('/archive', { preHandler: requirePage }, page('archive'))
   app.get('/spend', { preHandler: requirePage }, page('spend'))
+  app.get('/policy', { preHandler: requirePage }, page('policy'))
   app.get('/nodes', { preHandler: requirePage }, page('nodes'))
   // Fleet P5-5: the projects page. Same trap as /keys below: the page needs its own route line or it 404s.
   app.get('/projects', { preHandler: requirePage }, page('projects'))

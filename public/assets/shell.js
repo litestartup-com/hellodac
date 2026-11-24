@@ -1156,6 +1156,7 @@ const PRIMARY_NAV = [
   // Fleet P5-5: projects lead the rail now -- the sidebar groups the agent tree by project, and this
   // page is where projects are created and their teams managed.
   { href: '/projects', nav: 'projects', icon: 'folder', label: t('nav.projects'), hint: null },
+  { href: '/policy', nav: 'policy', icon: 'sliders', label: t('nav.policy'), hint: null },
   { href: '/nodes', nav: 'nodes', icon: 'server', label: t('nav.nodes'), hint: 'nodes-hint', id: 'nodes-link' },
   { href: '/runs', nav: 'runs', icon: 'history', label: t('nav.runs'), hint: null },
   // The outward face sits in the primary nav: a customer-facing service is a first-class thing, not a
