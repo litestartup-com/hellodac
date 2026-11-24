@@ -39,7 +39,7 @@ import { runUpgradeChain, upgradeChainAuditDetail } from '../services/upgrade-ch
  * the red lines (writing files / sending mail / management operations) have no routes on this side at all.
  */
 
-const tokenOk = (candidate: string | null): boolean => {
+export const tokenOk = (candidate: string | null): boolean => {
   const token = process.env.BRAIN_TOKEN ?? ''
   if (token === '' || candidate === null) return false
   const a = Buffer.from(candidate, 'utf8')

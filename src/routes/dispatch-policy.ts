@@ -6,7 +6,7 @@
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parse, stringify } from 'yaml'
-import type { FastifyInstance, preHandlerHookHandler } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerHookHandler } from 'fastify'
 import { desc } from 'drizzle-orm'
 import { rolePolicySchema, loadConfig } from '../config.js'
 import type { AppConfig, ResolvedRolePolicy } from '../config.js'
@@ -14,6 +14,8 @@ import type { Db } from '../db/index.js'
 import { policyChange } from '../db/schema.js'
 import { inWindow, windowLabel } from '../events/window.js'
 import type { TimeWindow } from '../events/window.js'
+import { COOKIE_NAME, resolveSession } from '../auth/session.js'
+import { tokenOk } from './internal.js'
 
 export interface PolicyDeps {
   configPath: string
@@ -23,6 +25,17 @@ export interface PolicyDeps {
   now?: (() => number) | undefined
   /** session-cookie gate like every other page API — the browser cannot send the brain token */
   requireUser: preHandlerHookHandler
+}
+
+/**
+ * The page uses the session cookie; the fleet's own scripts use the brain token. Either one passes —
+ * a browser cannot present the token, and an unattended script has no session.
+ */
+const policyGate = (deps: PolicyDeps) => async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+  if (resolveSession(deps.db, request.cookies[COOKIE_NAME]) !== null) return
+  const candidate = typeof request.headers['x-brain-token'] === 'string' ? request.headers['x-brain-token'] : null
+  if (tokenOk(candidate)) return
+  await reply.code(401).send({ error: 'unauthorized' })
 }
 
 export interface PolicySnapshot {
@@ -47,7 +60,7 @@ export const mergePolicyIntoYaml = (text: string, project: string, role: 'worker
 }
 
 export const registerDispatchPolicyRoutes = (app: FastifyInstance, deps: PolicyDeps): void => {
-  const gated = { preHandler: deps.requireUser }
+  const gated = { preHandler: policyGate(deps) }
 
   app.get('/api/internal/dispatch-policy', gated, async () => {
     const config = deps.getConfig()
