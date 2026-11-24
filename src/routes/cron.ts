@@ -61,10 +61,14 @@ export const registerCronRoutes = (
 ): void => {
   app.get('/api/crons', { preHandler: requireUser }, async () => {
     const rows = db.select().from(schema.cron).orderBy(desc(schema.cron.createdAt)).all()
+    // P10 v3: in dispatch mode the pulse rows are policy switches, not schedules — the schedules
+    // page must not show them as timers. They surface on the dispatch policy page instead.
+    const v3Dispatch = process.env.FLEET_V3_MODE === 'dispatch'
+    const visible = v3Dispatch ? rows.filter((row) => !row.id.startsWith('pulse:')) : rows
     return {
       dailyBudgetMicroUsd: config.runner.dailyBudgetMicroUsd,
       maxConsecutiveFailures: config.runner.maxConsecutiveFailures,
-      crons: rows.map((row) => ({
+      crons: visible.map((row) => ({
         id: row.id,
         agentId: row.agentId,
         targetRole: row.targetRole ?? null,
