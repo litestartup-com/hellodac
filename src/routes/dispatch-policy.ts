@@ -3,7 +3,7 @@
  * windows per project×role), and applies changes by editing manager.config.yaml in place:
  * validate → snapshot → atomic write → hot reload (no container restart) → audit row.
  */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parse, stringify } from 'yaml'
 import type { FastifyInstance } from 'fastify'
@@ -98,14 +98,14 @@ export const registerDispatchPolicyRoutes = (app: FastifyInstance, deps: PolicyD
     } catch (error) {
       return reply.code(422).send({ ok: false, error: `merged config invalid: ${String(error)}` })
     }
-    // snapshot → atomic write → hot reload
+    // snapshot → write in place → hot reload. The config file is bind-mounted, so a rename over
+    // it fails with EBUSY; the snapshot written above is the rollback point instead.
     const at = (deps.now ?? Date.now)()
     const snap = `${path}.bak-${new Date(at).toISOString().replace(/[:.]/g, '-')}`
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(snap, original, 'utf8')
-    const tmp = join(dirname(path), `.policy-write-${Date.now()}`)
-    writeFileSync(tmp, merged, 'utf8')
-    renameSync(tmp, path)
+    writeFileSync(path, merged, 'utf8')
+    try { unlinkSync(tmp) } catch { /* the check file is disposable */ }
     const next = loadConfig(path)
     deps.setConfig(next)
     deps.db
