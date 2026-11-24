@@ -91,12 +91,15 @@ export const registerDispatchPolicyRoutes = (app: FastifyInstance, deps: PolicyD
     const original = readFileSync(path, 'utf8')
     const merged = mergePolicyIntoYaml(original, body.project, role, policy)
     // validate the FULL config before touching the file (fail loud, P4)
+    let checkFile: string | null = null
     try {
-      const tmp = join(dirname(path), `.policy-check-${Date.now()}.yaml`)
-      writeFileSync(tmp, merged, 'utf8')
-      loadConfig(tmp)
+      checkFile = join(dirname(path), `.policy-check-${Date.now()}.yaml`)
+      writeFileSync(checkFile, merged, 'utf8')
+      loadConfig(checkFile)
     } catch (error) {
       return reply.code(422).send({ ok: false, error: `merged config invalid: ${String(error)}` })
+    } finally {
+      if (checkFile !== null) try { unlinkSync(checkFile) } catch { /* disposable */ }
     }
     // snapshot → write in place → hot reload. The config file is bind-mounted, so a rename over
     // it fails with EBUSY; the snapshot written above is the rollback point instead.
@@ -105,7 +108,6 @@ export const registerDispatchPolicyRoutes = (app: FastifyInstance, deps: PolicyD
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(snap, original, 'utf8')
     writeFileSync(path, merged, 'utf8')
-    try { unlinkSync(tmp) } catch { /* the check file is disposable */ }
     const next = loadConfig(path)
     deps.setConfig(next)
     deps.db
