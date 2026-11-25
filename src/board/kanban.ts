@@ -18,6 +18,9 @@ export interface KanbanTask {
   acceptance?: string | null
   desc?: string | null
   capsule?: string | null
+  /** Set by task.claim; the claim-timeout takeover (pulse v3 §5) reads it. */
+  claimed_at?: string | null
+  pr_url?: string | null
 }
 
 export interface KanbanBoard {

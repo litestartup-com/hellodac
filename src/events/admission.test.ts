@@ -46,6 +46,7 @@ test('gates 1-3: disabled, duplicate, cooldown', () => {
 test('gate 4: ownership by kind', () => {
   assert.equal(reasonOf(admit(row({ kind: 'todo.new' }), ctx({ tasks: [task({ status: 'doing', assignee_id: 'w' })] }), { duplicatePending: false, mine: true })), 'not-mine: already taken')
   assert.equal(reasonOf(admit(row({ kind: 'sla:blocked' }), ctx(), { duplicatePending: false, mine: true })), 'latch: handled by the S4 code path, no AI')
+  assert.equal(admit(row({ kind: 'blocked' }), ctx({ tasks: [task({ status: 'blocked' })] }), { duplicatePending: false, mine: true }).ok, true)
   assert.equal(reasonOf(admit(row({ kind: 'verdict' }), ctx({ tasks: [task({ status: 'testing', verdict: 'fail' })] }), { duplicatePending: false, mine: true })), 'not-mine: verdict is content, rework arrives as doing.return')
 })
 

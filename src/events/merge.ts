@@ -1,8 +1,6 @@
 /**
- * P10 v3 S4 — conditional auto-merge (capability, OFF by default).
- * A reviewer may merge a PR only when every condition holds (plan §9). The pipeline never calls
- * this module unless `reviewer.auto_merge` is enabled AND the card/verdict carries the green flags;
- * by default humans merge, exactly as today.
+ * P10 v3 — reviewer auto-merge (pulse v3 §3.2: pass → merge → done, ON by default).
+ * The five checks are the safety net: any failure moves the card to blocked instead of merging.
  */
 export interface MergeCheck {
   repo: string
@@ -14,8 +12,6 @@ export interface MergeCheck {
   /** PR author is a fleet worker, not a human */
   authorIsFleetWorker: boolean
   hasConflicts: boolean
-  /** the card explicitly allows auto-merge (the conservative extra gate, plan §15-7) */
-  cardAllowsAutoMerge: boolean
 }
 
 export const canAutoMerge = (c: MergeCheck): { ok: boolean; reasons: string[] } => {
@@ -25,7 +21,6 @@ export const canAutoMerge = (c: MergeCheck): { ok: boolean; reasons: string[] } 
   if (!c.scopeClean) reasons.push('diff has out-of-scope files')
   if (!c.authorIsFleetWorker) reasons.push('PR author is not a fleet worker')
   if (c.hasConflicts) reasons.push('PR has conflicts')
-  if (!c.cardAllowsAutoMerge) reasons.push('card does not allow auto-merge')
   return { ok: reasons.length === 0, reasons }
 }
 

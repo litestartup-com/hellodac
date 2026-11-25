@@ -10,7 +10,6 @@ const green: Parameters<typeof canAutoMerge>[0] = {
   scopeClean: true,
   authorIsFleetWorker: true,
   hasConflicts: false,
-  cardAllowsAutoMerge: true,
 }
 
 test('canAutoMerge: every condition must hold', () => {
@@ -20,7 +19,7 @@ test('canAutoMerge: every condition must hold', () => {
   assert.equal(canAutoMerge({ ...green, scopeClean: false }).ok, false)
   assert.equal(canAutoMerge({ ...green, authorIsFleetWorker: false }).ok, false)
   assert.equal(canAutoMerge({ ...green, hasConflicts: true }).ok, false)
-  assert.equal(canAutoMerge({ ...green, cardAllowsAutoMerge: false }).ok, false)
+  assert.equal(canAutoMerge({ ...green, hasConflicts: false }).ok, true)
   const reasons = canAutoMerge({ ...green, verdict: 'fail', hasConflicts: true }).reasons
   assert.equal(reasons.length, 2)
 })

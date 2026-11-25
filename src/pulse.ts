@@ -19,7 +19,7 @@ import type { Db } from './db/index.js'
 import { schema } from './db/index.js'
 import { isTargetFailure, resolveDispatchTarget } from './dispatch-target.js'
 
-export type PulseRole = 'worker' | 'reviewer'
+export type PulseRole = 'worker' | 'reviewer' | 'manager'
 
 export interface PulseSpec {
   id: string
@@ -29,6 +29,8 @@ export interface PulseSpec {
   /** Cron expression with the project's stable minute offset baked in. */
   schedule: string
   prompt: string
+  /** creation-time enabled state (manager rows start off; the operator/policy decides later) */
+  enabled?: number | undefined
 }
 
 /** Stable 0–9 minute offset: the same project always wakes at the same minute. */
@@ -49,22 +51,39 @@ export const workerPulsePrompt = (project: string, boardId: string): string => `
    任务 / 状态 / 决定 / 改动（分支+commit+未提交摘要）/ 环境 / 下一步 / 坑 / 未决。只写结构化摘要，不贴 transcript，不写密钥。
 6. 做完：推分支、开 PR、把卡移到 testing（verdict 由 reviewer 写，你不要写）。挂 PR 链接用 task.link_ext，
    fields 必须写 {pr_url: "https://..."}——引擎只读 pr_url 字段；不要用 {url,label} 这种写法。
-7. 规则：不合并 PR、不改别人卡、不动其它项目、不把密钥写进任何文件或卡片。`
+7. 确实做不了（缺权限/上游依赖没完成/验收需要人拍板）：把卡移 blocked，并在胶囊写清楚 blocked_reason
+   （等谁、等什么；我已试过什么）。禁止停在 doing 空转，禁止静默跳过。
+8. 规则：不合并 PR、不改别人卡、不动其它项目、不把密钥写进任何文件或卡片。`
 
-/** Reviewer pulse: find one thing to review, review it read-only, write the verdict. */
+/** Reviewer pulse: claim, review, and on pass merge (rebase) and close the card — pulse v3 §3.2. */
 export const reviewerPulsePrompt = (project: string, boardId: string): string => `[脉冲·自评审] 项目 ${project}｜看板 ${boardId}
 
-1. 读看板 ${boardId}：找 status=testing 且 verdict 为空的卡，或有 open PR 尚未评审的卡；一次只接一个。
+1. 读看板 ${boardId}：找 status=testing 且 verdict 为空的卡，或有 open PR 尚未评审的卡；一次只接一个。认领：写 reviewed_at（task.claim 或等价 op）。
 2. 没有可评审的：回复「空闲」并结束。
-3. 只读评审：读 diff、跑只读检查，对照 acceptance 逐条给结论，把 verdict 写回卡（pass 写通过理由，fail 写文件:行 + 修法）；可读卡的 capsule 了解上下文，不改它。
-4. 规则：不 push、不改代码、不合并、不派工。`
+3. 只读评审：读 diff、跑只读检查，对照 acceptance 逐条给结论。
+4. verdict=pass：写 verdict（通过理由）→ 若 PR 是草稿先摘草稿 → 用 gitea API 合并该 PR（rebase，Do=rebase）→
+   合并成功：把卡移到 done，合并的 commit 写进胶囊；
+   合并失败（冲突/CI 失败/无权限）：把卡移到 blocked，胶囊写 blocked_reason（等谁、等什么、失败详情）并通知，绝不强行合并。
+5. verdict=fail：写 verdict（fail：文件:行 + 修法）→ 把卡移回 doing，并通知该卡 worker 返工。
+6. 规则：禁止无理由合并、禁止给自己写的卡评审、不改代码、不派工。`
 
-/** The pulse rows a config implies: one worker pulse and one reviewer pulse per project. */
+/** Manager pulse: the blocked column's first responder — pulse v3 §3.3 (5 分钟接手、30 分钟结论). */
+export const managerPulsePrompt = (project: string, boardId: string): string => `[脉冲·值班经理] 项目 ${project}｜看板 ${boardId}
+
+1. 读看板：找 status=blocked 的卡，按进 blocked 时间最早的先处理。本回合目标是推进 blocked 卡。
+2. 逐张判断：
+   a) 环境/凭据/节点/工作区问题，或你能修的：自己修好 → 胶囊写「已修：…」→ 把卡移回 todo（或 doing，视情况）；
+   b) 需要人拍板/改验收/等外部（PO、上游、第三方）：胶囊写「需人工：等谁、等什么；我已试过什么」→ 卡保持 blocked → 通知；
+   c) 卡本身是假需求/已被后续卡取代：写结论 → 移 done 或请求关卡（按验收）。
+3. 一张 blocked 卡 5 分钟内必须接手、30 分钟内必须给出上述 a/b/c 之一的结论并留痕。
+4. 规则：不合并 PR、不改别人卡、不把密钥写进任何文件或卡片。`
+
+/** The pulse rows a config implies: worker + reviewer + manager per project (pulse v3 §3.1–3.3). */
 export const pulseSpecs = (config: AppConfig): PulseSpec[] => {
   const specs: PulseSpec[] = []
   for (const [projectId, project] of Object.entries(config.projects ?? {})) {
     const boardId = project.boardId
-    for (const role of ['worker', 'reviewer'] as const) {
+    for (const role of ['worker', 'reviewer', 'manager'] as const) {
       const offset = pulseOffset(projectId, role)
       specs.push({
         id: `pulse:${projectId}:${role}`,
@@ -72,7 +91,11 @@ export const pulseSpecs = (config: AppConfig): PulseSpec[] => {
         role,
         project: projectId,
         schedule: `${offset}-59/10 * * * *`,
-        prompt: role === 'worker' ? workerPulsePrompt(projectId, boardId) : reviewerPulsePrompt(projectId, boardId),
+        prompt:
+          role === 'worker' ? workerPulsePrompt(projectId, boardId) : role === 'reviewer' ? reviewerPulsePrompt(projectId, boardId) : managerPulsePrompt(projectId, boardId),
+        /** manager rows start enabled: in dispatch mode the legacy timer skips pulse:* rows (rc3),
+         *  and v3's attempt() requires the row to be on. In legacy mode they behave like any schedule. */
+        enabled: 1,
       })
     }
   }
@@ -118,7 +141,7 @@ export const ensurePulses = (db: Db, config: AppConfig, now: number = Date.now()
           schedule: spec.schedule,
           timezone: 'Asia/Shanghai',
           prompt: spec.prompt,
-          enabled: 1,
+          enabled: spec.enabled ?? 1,
           consecutiveFailures: 0,
           createdAt: now,
         })

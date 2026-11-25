@@ -597,6 +597,8 @@ const main = async (): Promise<void> => {
       // P10 v3: the dispatch policy lives in manager.config.yaml (projects.<id>.policy.<role>),
       // NOT in cron rows — a switch is a policy, a schedule is a schedule.
       const policyFor = (project: string, role: string): { enabled: boolean; windows: Array<{ from: string; to: string }> } => {
+        // pulse v3 §3.3: the manager is the blocked column's first responder and is always available.
+        if (role === 'manager') return { enabled: true, windows: [] }
         const p = (config.projects ?? {})[project]?.policy
         const rp = role === 'worker' ? p?.worker : role === 'reviewer' ? p?.reviewer : undefined
         return { enabled: rp?.enabled ?? false, windows: rp?.windows ?? [] }

@@ -30,6 +30,7 @@ const HOUR = 60 * MINUTE
 const WINDOW_MS: Record<string, number> = {
   'todo-unclaimed': 5 * MINUTE,
   'testing-no-verdict': 15 * MINUTE,
+  'doing-claimed-stale': 30 * MINUTE, // pulse v3 §5: claim 超时 30 分钟 → 经理接管
   'doing-stale': 2 * HOUR,
 }
 /** windows for re-armed levels */
@@ -44,8 +45,11 @@ export const conditionOf = (t: KanbanTask): string | null => {
   if (t.status === 'todo' && (t.assignee_id ?? '') === '') return 'todo-unclaimed'
   if (t.status === 'testing' && (t.verdict ?? '').trim() === '') return 'testing-no-verdict'
   if (t.status === 'doing' && (t.assignee_id ?? '') !== '') {
+    // pulse v3 §5: a claimed card with no ops for 30 minutes → the manager takes over
+    const claimed = Date.parse(t.claimed_at ?? '')
+    if (!Number.isNaN(claimed)) return 'doing-claimed-stale'
     const updated = Date.parse(t.updated ?? '')
-    if (!Number.isNaN(updated)) return 'doing-stale' // age checked at fire time
+    if (!Number.isNaN(updated)) return 'doing-stale' // fallback: age checked at fire time
   }
   return null
 }

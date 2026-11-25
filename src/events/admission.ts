@@ -53,10 +53,10 @@ export const ownershipCheck = (kind: string, task: KanbanTask | undefined, mine:
   if (kind === 'testing.new') return task.status === 'testing' && (task.verdict ?? '').trim() === '' ? null : 'not-mine: verdict already written'
   if (kind === 'doing.return') return task.status === 'doing' && mine ? null : 'not-mine: not my doing card'
   if (kind === 'verdict') return 'not-mine: verdict is content, rework arrives as doing.return'
-  if (kind === 'blocked') return 'not-mine: blocked cards are human-gated (S4 latch)'
+  if (kind === 'blocked') return task.status === 'blocked' ? null : 'not-mine: no longer blocked'
   if (kind === 'sla:todo-unclaimed') return task.status === 'todo' && (task.assignee_id ?? '') === '' ? null : 'not-mine: taken meanwhile'
   if (kind === 'sla:testing-no-verdict') return task.status === 'testing' && (task.verdict ?? '').trim() === '' ? null : 'not-mine: resolved meanwhile'
-  if (kind === 'sla:doing-stale') return task.status === 'doing' ? null : 'not-mine: moved meanwhile'
+  if (kind === 'sla:doing-stale' || kind === 'sla:doing-claimed-stale') return task.status === 'doing' ? null : 'not-mine: moved meanwhile'
   if (kind === 'sla:blocked') return 'latch: handled by the S4 code path, no AI'
   return 'not-mine: unknown kind'
 }
