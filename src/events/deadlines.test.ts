@@ -83,3 +83,16 @@ test('fire: a changed card clears the row without emitting anything', async () =
   assert.equal(res.cleared, 1)
   assert.equal(db.select().from(decisionQueue).all().length, 0)
 })
+
+
+test('fire: window closed → no emit, level kept, re-armed +15m (the card waits for the window)', async () => {
+  const db = openDb(':memory:').db
+  const t = task({ status: 'todo', assignee_id: null })
+  await refreshDeadlines(mkDeps(db, [t]), 'dac', 'dac')
+  const due = await fireDue({ ...mkDeps(db, [t]), now: () => 1_000_000 + 6 * 60_000, windowOpen: () => false })
+  assert.equal(due.fired, 0)
+  const row = db.select().from(deadline).all()[0]
+  assert.equal(row?.level, 1)
+  assert.equal(row?.dueAt, 1_000_000 + 6 * 60_000 + 15 * 60_000)
+  assert.equal(db.select().from(decisionQueue).all().length, 0)
+})

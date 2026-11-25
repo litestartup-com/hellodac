@@ -21,6 +21,8 @@ export interface DeadlineDeps {
   now?: (() => number) | undefined
   fetchBoard?: typeof fetchKanbanBoard | undefined
   log?: ((message: string) => void) | undefined
+  /** whether the target role's dispatch window is open right now; absent = always open */
+  windowOpen?: ((project: string, kind: string) => boolean) | undefined
 }
 
 const MINUTE = 60_000
@@ -147,6 +149,19 @@ export const fireDue = async (deps: DeadlineDeps): Promise<FireResult> => {
       deps.db.delete(deadline).where(and(eq(deadline.boardId, row.boardId), eq(deadline.cardId, row.cardId), eq(deadline.kind, row.kind))).run()
       result.blocked += 1
       deps.log?.(`deadline ${row.boardId}:${row.cardId} ${row.kind} level ${row.level} -> sla:blocked`)
+      continue
+    }
+
+    // The role's dispatch window is closed (e.g. the worker only works at night): do not escalate
+    // while it cannot act — re-arm and let the window opening bring the work back. The level stays,
+    // so "N 次无进展" only counts attempts the role was actually able to make.
+    if (deps.windowOpen !== undefined && !deps.windowOpen(row.project, row.kind)) {
+      deps.db
+        .update(deadline)
+        .set({ dueAt: now + 15 * MINUTE })
+        .where(and(eq(deadline.boardId, row.boardId), eq(deadline.cardId, row.cardId), eq(deadline.kind, row.kind)))
+        .run()
+      deps.log?.(`deadline ${row.boardId}:${row.cardId} ${row.kind} level ${row.level}: window closed, re-armed +15m`)
       continue
     }
 

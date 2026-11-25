@@ -3,7 +3,7 @@
  * low-frequency timer. Pure code, zero tokens. `record` mode runs alongside the legacy pulse layer
  * and only records decisions; `dispatch` mode is wired in S3.
  */
-import { admit } from './admission.js'
+import { admit, roleForKind } from './admission.js'
 import { buildContext } from './context.js'
 import type { ContextDeps } from './context.js'
 import { runConsumer, type Admit } from './consume.js'
@@ -12,6 +12,7 @@ import { runIntake } from './intake.js'
 import { latchBlocked } from './latch.js'
 import { requestAiTurn } from './request.js'
 import type { RequestDeps } from './request.js'
+import { inWindow } from './window.js'
 import type { Db } from '../db/index.js'
 
 export interface V3PipelineDeps {
@@ -60,7 +61,13 @@ export const startV3Pipeline = (deps: V3PipelineDeps): (() => void) => {
       .then((rs) => deps.log?.(`intake: ${rs.map((r) => `${r.boardId} pulled=${r.pulled} queued=${r.queued} cursor=${r.cursor}`).join('; ') || 'no boards'}`))
       .catch((error) => deps.log?.(`intake error: ${String(error)}`))
     if (tick % 2 === 0) {
-      void fireDue({ db: deps.db, baseUrl: deps.baseUrl, apiKey: deps.apiKey, boards: deps.boards, now: deps.now, log: deps.log })
+      void fireDue({
+        db: deps.db, baseUrl: deps.baseUrl, apiKey: deps.apiKey, boards: deps.boards, now: deps.now, log: deps.log,
+        windowOpen:
+          context === undefined
+            ? undefined
+            : (project: string, kind: string) => inWindow(context.windowsFor?.(project, roleForKind(kind)) ?? [], new Date((deps.now ?? Date.now)())),
+      })
         .then((r) => deps.log?.(`deadlines: fired=${r.fired} blocked=${r.blocked} cleared=${r.cleared}`))
         .catch((error) => deps.log?.(`deadline error: ${String(error)}`))
     }
