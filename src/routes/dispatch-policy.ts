@@ -49,10 +49,11 @@ export const mergePolicyIntoYaml = (text: string, project: string, role: 'worker
   const doc = (parse(text) ?? {}) as { projects?: Record<string, Record<string, unknown>> }
   const projects = (doc.projects ??= {})
   const p = (projects[project] ??= {}) as Record<string, unknown>
-  p.board_id = project
-  p.name = project
-  p.gitea_org = 'dev'
-  p.program_dir = `/srv/fleet/programs/${project}`
+  // Only fill the fields a brand-new project node needs; an existing node keeps its values.
+  if (p.name === undefined) p.name = project
+  if (p.board_id === undefined) p.board_id = project
+  if (p.gitea_org === undefined) p.gitea_org = 'dev'
+  if (p.program_dir === undefined) p.program_dir = `/srv/fleet/programs/${project}`
   const policyNode = (p.policy ??= {}) as Record<string, unknown>
   p.policy = policyNode
   policyNode[role] = policy

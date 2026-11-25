@@ -23,7 +23,7 @@ export interface AttemptResult {
 export interface RequestDeps {
   db: Db
   scheduler: {
-    attempt: (cronId: string, force: boolean, opts: { cardId?: string }) => Promise<AttemptResult>
+    attempt: (cronId: string, force: boolean, opts: { cardId?: string; policyAuthorized?: boolean }) => Promise<AttemptResult>
   }
   /** builds the admission context for a row (board snapshot, budgets, inflight, cooldowns) */
   buildContext: (row: QueueRow) => Promise<{ ctx: AdmissionContext; duplicatePending: boolean; mine: boolean }>
@@ -47,7 +47,7 @@ export const requestAiTurn = async (deps: RequestDeps, row: QueueRow): Promise<R
   const cronId = cronIdFor(row.boardId, role)
   deps.log?.(`requestAiTurn: ${row.boardId}:${row.cardId} ${row.kind} -> ${cronId}`)
 
-  const result = await deps.scheduler.attempt(cronId, false, { cardId: row.cardId })
+  const result = await deps.scheduler.attempt(cronId, false, { cardId: row.cardId, policyAuthorized: true })
   const reason = result.ran ? 'dispatched' : (result.skipped ?? result.message ?? 'unknown')
   const at = (deps.now ?? Date.now)()
   // Keep the operator's switch row honest: in dispatch mode the legacy timer no longer touches

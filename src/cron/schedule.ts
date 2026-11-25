@@ -276,7 +276,7 @@ export class Scheduler {
    * `force` is the "run it now" button: it ignores both the enabled flag and the
    * budget, because you asked for this one explicitly and are watching it.
    */
-  async attempt(cronId: string, _force = false, opts: { cardId?: string } = {}): Promise<CronAttempt> {
+  async attempt(cronId: string, _force = false, opts: { cardId?: string; policyAuthorized?: boolean } = {}): Promise<CronAttempt> {
     const row = this.row(cronId)
     if (row === undefined) {
       return { cronId, ran: false, skipped: 'misconfigured', runId: null, state: 'missed', message: 'no such schedule' }
@@ -297,7 +297,9 @@ export class Scheduler {
     // switched off in the minutes since, and firing it then would ignore the
     // operator's most recent instruction.
     // P10 v3 (I6): the operator's switch is absolute -- force (manual/dispatcher) no longer bypasses it.
-    if (row.enabled !== 1) {
+    // policyAuthorized: the v3 dispatch policy has already gated this turn (its own switch, windows,
+    // budget); the cron row's enabled flag is the LEGACY switch and must not double-gate it.
+    if (row.enabled !== 1 && opts.policyAuthorized !== true) {
       return { cronId, ran: false, skipped: 'disabled', runId: null, state: 'missed', message: 'schedule is disabled' }
     }
 
