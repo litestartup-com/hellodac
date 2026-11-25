@@ -564,10 +564,16 @@ const main = async (): Promise<void> => {
 
   scheduler.start()
 
-  // Pulse v3: op stream -> event queue -> immediate dispatch.
-  app.log.info('pulse: wiring collector + dispatcher')
-  startEventCollector({ db, config, log: app.log })
-  startEventDispatcher({ db, config, scheduler, log: app.log })
+  // Pulse v3 legacy: op stream -> event queue -> immediate dispatch. In dispatch mode the v3
+  // pipeline (events/index.ts) is the single driver — the legacy collector/dispatcher only
+  // duplicate its dispatches (observed: three reviewer turns for one card, 2026-11-25).
+  if (process.env.FLEET_V3_MODE !== 'dispatch') {
+    app.log.info('pulse: wiring collector + dispatcher')
+    startEventCollector({ db, config, log: app.log })
+    startEventDispatcher({ db, config, scheduler, log: app.log })
+  } else {
+    app.log.info('pulse: legacy collector + dispatcher disabled (v3 dispatch is the driver)')
+  }
 
   // P10 v3 (PLAN-20261123-02): event-driven pipeline. record = run alongside the legacy pulse
   // layer and log decisions only (no dispatch); dispatch drives every AI turn through
