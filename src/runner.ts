@@ -567,8 +567,19 @@ export const runAgent = async (deps: RunnerDeps, input: RunInput): Promise<RunOu
         // Hive P0: pin the sandbox mode on the session before the first prompt (a sandbox/mode log
         // event, restored by the cold-wake replay, persistent after one call). The continued path already set its mode at creation.
         if (agent.sandboxMode !== null) {
+          // The third tier needs the node's allowFullAccess unlock (facade settings). A node without it
+          // rejects danger-full-access (400 invalid_mode) — fall back to workspace-write, which is the
+          // standard write tier, instead of failing the whole turn.
+          let mode = agent.sandboxMode
+          if (mode === 'danger-full-access') {
+            const unlocked = await upstream.allowsFullAccess?.().catch(() => false) ?? false
+            if (!unlocked) {
+              log?.warn(`run ${runId}: node ${upstream.id} has no allowFullAccess unlock; danger-full-access falls back to workspace-write`)
+              mode = 'workspace-write'
+            }
+          }
           // An optional port capability: a plug without it is skipped (the facade plug must implement it).
-          await upstream.setSandboxMode?.(turnState.sessionId, agent.sandboxMode)
+          await upstream.setSandboxMode?.(turnState.sessionId, mode)
         }
         // A freshly created session = live: the deferred sandbox override is pinned right now (chat.accessModeOverride;
         // 2026-09-11: the host only allows pinning a live session, so the runner does the between-turns switches on its behalf).
