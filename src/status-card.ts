@@ -71,7 +71,7 @@ export const writeStatusCards = async (deps: StatusCardDeps): Promise<StatusCard
     const exists = board.tasks.some((t) => t.id === cardId)
     const body = exists
       ? { op: 'task.edit', ref: cardId, fields: { desc: text }, base_seq: board.seq }
-      : { op: 'task.add', ref: cardId, fields: { id: cardId, title: `态势 · ${project}`, status: 'doing', projects: [project], desc: text }, base_seq: board.seq }
+      : { op: 'task.add', ref: cardId, fields: { id: cardId, title: `态势 · ${project}`, status: 'ops', projects: [project], desc: text }, base_seq: board.seq }
     const res = await fetchImpl(`${deps.baseUrl.replace(/\/+$/, '')}/api/boards/${encodeURIComponent(boardId)}/ops`, {
       method: 'POST',
       headers: { 'x-api-key': deps.apiKey, 'content-type': 'application/json' },

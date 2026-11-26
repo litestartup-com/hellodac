@@ -53,7 +53,7 @@ export const workerPulsePrompt = (project: string, boardId: string): string => `
    fields 必须写 {pr_url: "https://..."}——引擎只读 pr_url 字段；不要用 {url,label} 这种写法。
 7. 确实做不了（缺权限/上游依赖没完成/验收需要人拍板）：把卡移 blocked，并在胶囊写清楚 blocked_reason
    （等谁、等什么；我已试过什么）。禁止停在 doing 空转，禁止静默跳过。
-8. 规则：不合并 PR、不改别人卡、不动其它项目、不把密钥写进任何文件或卡片。`
+8. 规则：不合并 PR、不改别人卡、不动其它项目、不把密钥写进任何文件或卡片；ops 列的运营卡（fleet-status-*、backup-* 等）不领不动。`
 
 /** Reviewer pulse: claim, review, and on pass merge (rebase) and close the card — pulse v3 §3.2. */
 export const reviewerPulsePrompt = (project: string, boardId: string): string => `[脉冲·自评审] 项目 ${project}｜看板 ${boardId}
@@ -76,7 +76,7 @@ export const managerPulsePrompt = (project: string, boardId: string): string => 
    b) 需要人拍板/改验收/等外部（PO、上游、第三方）：胶囊写「需人工：等谁、等什么；我已试过什么」→ 卡保持 blocked → 通知；
    c) 卡本身是假需求/已被后续卡取代：写结论 → 移 done 或请求关卡（按验收）。
 3. 一张 blocked 卡 5 分钟内必须接手、30 分钟内必须给出上述 a/b/c 之一的结论并留痕。
-4. 规则：不合并 PR、不改别人卡、不把密钥写进任何文件或卡片。`
+4. 规则：不合并 PR、不改别人卡、不把密钥写进任何文件或卡片；ops 列的运营卡（fleet-status-*、backup-* 等）不是 blocked 卡，跳过不处理。`
 
 /** The pulse rows a config implies: worker + reviewer + manager per project (pulse v3 §3.1–3.3). */
 export const pulseSpecs = (config: AppConfig): PulseSpec[] => {
