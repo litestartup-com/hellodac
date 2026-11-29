@@ -64,6 +64,7 @@ export const reviewerPulsePrompt = (project: string, boardId: string): string =>
 4. verdict=pass：写 verdict（通过理由）→ 若 PR 是草稿先摘草稿 → 用 gitea API 合并该 PR（rebase，Do=rebase）→
    合并成功：把卡移到 done，合并的 commit 写进胶囊；
    合并失败（冲突/CI 失败/无权限）：把卡移到 blocked，胶囊写 blocked_reason（等谁、等什么、失败详情）并通知，绝不强行合并。
+   若卡上没有 open PR（内容已合并或纯文档修订）：pass 后直接移 done，胶囊写明依据，不要卡住找 PR。
 5. verdict=fail：写 verdict（fail：文件:行 + 修法）→ 把卡移回 doing，并通知该卡 worker 返工。
 6. 规则：禁止无理由合并、禁止给自己写的卡评审、不改代码、不派工。`
 

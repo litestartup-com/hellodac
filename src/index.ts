@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import cookie from '@fastify/cookie'
 import rateLimit from '@fastify/rate-limit'
@@ -45,6 +46,7 @@ import { ensurePulses } from './pulse.js'
 import { startEventCollector } from './pulse/collector.js'
 import { startEventDispatcher } from './pulse/dispatcher.js'
 import { startV3Pipeline } from './events/index.js'
+import { startDailyNotes } from './notes/daily-note.js'
 import { startIdleReaper } from './nodes/idle.js'
 import { makePulseGate } from './pulse-gate.js'
 import { writeStatusCards } from './status-card.js'
@@ -657,6 +659,23 @@ const main = async (): Promise<void> => {
   app.log.info(
     `agents: ${Object.keys(config.agents).join(', ') || '(none)'} | endpoints: ${Object.keys(config.endpoints).join(', ')}`,
   )
+
+  // kb 数字分身：零 token 心跳（PLAN-20261126 kb 恢复）。数据投影笔记器，不走模型；默认关。
+  if (process.env.FLEET_DAILY_NOTES === '1') {
+    const giteaTokenFile = process.env.GITEA_DAILY_TOKEN_FILE ?? ''
+    const giteaToken = giteaTokenFile !== '' ? readFileSync(giteaTokenFile, 'utf-8').trim() : ''
+    if (giteaToken === '') {
+      app.log.warn('daily-note: FLEET_DAILY_NOTES=1 but GITEA_DAILY_TOKEN_FILE is empty — heartbeat stays off')
+    } else {
+      startDailyNotes({
+        db,
+        baseUrl: process.env.KANBAN_BASE_URL ?? '',
+        apiKey: process.env.KANBAN_API_KEY ?? '',
+        giteaToken,
+        log: (m: string) => app.log.info(m),
+      })
+    }
+  }
 
   // Hive P6: a 15-minute database snapshot (RPO), with the retention policy in backup.ts. A failed backup only logs
   // and does not exit -- the manager is worth more than the backup, but a failure has to be visible.
