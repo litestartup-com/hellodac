@@ -45,7 +45,6 @@ const ids = (tasks: readonly KanbanTask[], status: string): string[] =>
 const list = (xs: string[], fallback: string): string => (xs.length === 0 ? fallback : xs.join('、'))
 
 export const composeMorning = (tasks: readonly KanbanTask[], today: string, yesterday: string): string => {
-  const doneIds = tasks.filter((t) => t.status === 'done' && (t.updated ?? '').slice(0, 10) === today).map((t) => t.id)
   const todo = ids(tasks, 'todo')
   const blocked = ids(tasks, 'blocked')
   return [
