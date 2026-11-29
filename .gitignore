@@ -31,7 +31,7 @@ workspaces/
 # Local development rules and context (read first every session) also stay on this machine only:
 RULE.md
 CONTEXT.md
-notes/
+/notes/
 docs/MILESTONES.md
 docs/RELEASE.md
 docs/TECH-*.md
