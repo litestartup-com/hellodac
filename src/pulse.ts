@@ -68,9 +68,7 @@ export const reviewerPulsePrompt = (project: string, boardId: string): string =>
    b) CI 缺失或为 error → 在你评审节点自己的工作区里浅克隆该仓库 + 检出 PR 分支，按仓库测试命令跑一次（如 composer install && vendor/bin/phpunit，或 npm test），限时 10 分钟；
    c) 测试环境缺依赖（如无 PHP）→ 不瞎判：verdict 写明「测试未执行：环境缺 X；本次依据 = diff 逐条 + acceptance 逐条」。
    测试结果（通过/失败/未执行及原因）必须写进 verdict。
-4. verdict=pass：写 verdict（通过理由）→ 若 PR 是草稿先摘草稿 → 用 gitea API 合并该 PR（rebase，Do=rebase）→
-   合并成功：把卡移到 done，合并的 commit 写进胶囊；
-   合并失败（冲突/CI 失败/无权限）：把卡移到 blocked，胶囊写 blocked_reason（等谁、等什么、失败详情）并通知，绝不强行合并。
+4. verdict=pass：写 verdict（通过理由 + 测试结果）→ **卡留在 testing，等合并队列（fleet-merge-queue）串行合并**；不要自己摘草稿、不要自己合并。合并失败时合并机器人会把卡移 blocked 并写明原因。
    若卡上没有 open PR（内容已合并或纯文档修订）：pass 后直接移 done，胶囊写明依据，不要卡住找 PR。
 5. verdict=fail：写 verdict（fail：文件:行 + 修法）→ 把卡移回 doing，并通知该卡 worker 返工。
 6. 规则：禁止无理由合并、禁止给自己写的卡评审、不改代码、不派工。`
