@@ -42,6 +42,7 @@ export type Verdict =
 export const roleForKind = (kind: string): Role => {
   if (kind === 'testing.new') return 'reviewer'
   if (kind === 'sla:todo-unclaimed') return 'worker'
+  if (kind === 'sla:testing-no-verdict') return 'reviewer' // a verdict-less testing card wakes the reviewer, not the manager
   if (kind === 'blocked' || kind.startsWith('sla:')) return 'manager'
   if (kind === 'instruct' || kind === 'patrol') return 'manager'
   return 'worker'
