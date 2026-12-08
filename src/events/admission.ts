@@ -49,14 +49,14 @@ export const roleForKind = (kind: string): Role => {
 
 /** G4 ownership: does the current card state still match what this event claims? */
 export const ownershipCheck = (kind: string, task: KanbanTask | undefined, mine: boolean): string | null => {
+  // manager patrol/instruct rows carry no card-state claim: the manager decides on the board itself
+  if (kind === 'patrol' || kind === 'instruct') return null
   if (task === undefined) return 'not-mine: card gone'
   if (kind === 'todo.new') return task.status === 'todo' && (task.assignee_id ?? '') === '' ? null : 'not-mine: already taken'
   if (kind === 'testing.new') return task.status === 'testing' && (task.verdict ?? '').trim() === '' ? null : 'not-mine: verdict already written'
   if (kind === 'doing.return') return task.status === 'doing' && mine ? null : 'not-mine: not my doing card'
   if (kind === 'verdict') return 'not-mine: verdict is content, rework arrives as doing.return'
   if (kind === 'blocked') return task.status === 'blocked' ? null : 'not-mine: no longer blocked'
-  // manager patrol/instruct rows carry no card-state claim: the manager decides on the board itself
-  if (kind === 'patrol' || kind === 'instruct') return null
   if (kind === 'sla:todo-unclaimed') return task.status === 'todo' && (task.assignee_id ?? '') === '' ? null : 'not-mine: taken meanwhile'
   if (kind === 'sla:testing-no-verdict') return task.status === 'testing' && (task.verdict ?? '').trim() === '' ? null : 'not-mine: resolved meanwhile'
   if (kind === 'sla:doing-stale' || kind === 'sla:doing-claimed-stale') return task.status === 'doing' ? null : 'not-mine: moved meanwhile'
