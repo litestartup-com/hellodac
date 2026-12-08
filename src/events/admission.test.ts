@@ -83,7 +83,7 @@ test('roleForKind: routing', () => {
   assert.equal(roleForKind('doing.return'), 'worker')
   assert.equal(roleForKind('sla:todo-unclaimed'), 'worker')
   assert.equal(roleForKind('testing.new'), 'reviewer')
-  assert.equal(roleForKind('sla:testing-no-verdict'), 'manager')
+  assert.equal(roleForKind('sla:testing-no-verdict'), 'reviewer')
   assert.equal(roleForKind('blocked'), 'manager')
 })
 
