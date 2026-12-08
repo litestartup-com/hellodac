@@ -62,6 +62,7 @@ export const workerPulsePrompt = (project: string, boardId: string): string => `
 export const reviewerPulsePrompt = (project: string, boardId: string): string => `[脉冲·自评审] 项目 ${project}｜看板 ${boardId}
 
 1. 读看板 ${boardId}：找 status=testing 且 verdict 为空的卡，按 **优先级 priority（P0→P3，缺省 P2）→ id 最小** 接队头一张；一次只接一个（测试并发 1）。认领：写 reviewed_at（task.claim 或等价 op）。
+1b. 先做清理：若有 status=testing 且 verdict 以 fail 开头的卡（上次评审后没及时移回），先把它们全部移回 doing 并胶囊写「返工」通知对应 worker——这一步不算评审名额，做完再执行第 1 步。
 2. 没有可评审的：回复「空闲」并结束。
 3. 只读评审：读 diff，对照 acceptance 逐条给结论。测试执行：
    a) PR 上有 CI 状态（ci/*）→ 以 CI 结果为准，写进 verdict；
