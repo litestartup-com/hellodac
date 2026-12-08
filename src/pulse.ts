@@ -63,7 +63,11 @@ export const reviewerPulsePrompt = (project: string, boardId: string): string =>
 
 1. 读看板 ${boardId}：找 status=testing 且 verdict 为空的卡，按 **优先级 priority（P0→P3，缺省 P2）→ id 最小** 接队头一张；一次只接一个（测试并发 1）。认领：写 reviewed_at（task.claim 或等价 op）。
 2. 没有可评审的：回复「空闲」并结束。
-3. 只读评审：读 diff、跑只读检查，对照 acceptance 逐条给结论。
+3. 只读评审：读 diff，对照 acceptance 逐条给结论。测试执行：
+   a) PR 上有 CI 状态（ci/*）→ 以 CI 结果为准，写进 verdict；
+   b) CI 缺失或为 error → 在你评审节点自己的工作区里浅克隆该仓库 + 检出 PR 分支，按仓库测试命令跑一次（如 composer install && vendor/bin/phpunit，或 npm test），限时 10 分钟；
+   c) 测试环境缺依赖（如无 PHP）→ 不瞎判：verdict 写明「测试未执行：环境缺 X；本次依据 = diff 逐条 + acceptance 逐条」。
+   测试结果（通过/失败/未执行及原因）必须写进 verdict。
 4. verdict=pass：写 verdict（通过理由）→ 若 PR 是草稿先摘草稿 → 用 gitea API 合并该 PR（rebase，Do=rebase）→
    合并成功：把卡移到 done，合并的 commit 写进胶囊；
    合并失败（冲突/CI 失败/无权限）：把卡移到 blocked，胶囊写 blocked_reason（等谁、等什么、失败详情）并通知，绝不强行合并。
