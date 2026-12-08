@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Cron } from 'croner'
-import { desc, eq } from 'drizzle-orm'
+import { count, desc, eq } from 'drizzle-orm'
 import { runnerBudgetForProject, type AppConfig } from '../config.js'
 import type { Db } from '../db/index.js'
 import { schema } from '../db/index.js'
@@ -393,17 +393,42 @@ export class Scheduler {
       .orderBy(desc(schema.run.startedAt))
       .limit(1)
       .all()[0]
+    // P2b session rotation: an employee session that served many turns gets a fresh session with a
+    // summary handoff instead of growing forever. The card capsules + whiteboard re-inject the context,
+    // so the rotation is cheap; the node needs no truncation API for this.
+    const runCount = this.deps.db
+      .select({ n: count() })
+      .from(schema.run)
+      .where(eq(schema.run.cronId, row.id))
+      .all()[0]?.n ?? 0
+    const maxTurns = Math.min(Math.max(Number(process.env.FLEET_SESSION_MAX_TURNS ?? 8) || 8, 3), 30)
+    const rotate = runCount >= maxTurns && runCount % maxTurns === 0
+    let handoff = ''
+    if (rotate) {
+      const recent = this.deps.db
+        .select()
+        .from(schema.run)
+        .where(eq(schema.run.cronId, row.id))
+        .orderBy(desc(schema.run.startedAt))
+        .limit(3)
+        .all()
+        .map((r) => `- ${r.state}: ${String(r.resultSummary ?? r.error ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)}`)
+        .join('\n')
+      handoff = `【新会话交接】本员工会话已完成 ${runCount} 个回合，按轮次上限轮换新会话。上一会话最近回合摘要：\n${recent || '（无摘要）'}\n\n接新卡前先读项目白板（CONTEXT/INDEX/RULE）与卡胶囊恢复上下文。\n\n`
+    }
     const COLD_START = /fetch failed|ECONNREFUSED|ECONNRESET|socket hang up|connection refused/i
+    const pointed = opts.cardId !== undefined ? pointedPrompt(opts.cardId, row.prompt, opts.cardBrief) : row.prompt
     const input = {
       agent,
       upstream,
-      prompt: opts.cardId !== undefined ? pointedPrompt(opts.cardId, row.prompt, opts.cardBrief) : row.prompt,
+      prompt: handoff !== '' ? handoff + pointed : pointed,
       trigger: 'cron' as const,
       cronId: row.id,
       // P10: one session per (agent, project) -- reuse the last successful session of this schedule so
       // the manager/reviewer keep per-project memory instead of starting cold every pulse.
-      sessionId: previousSession?.dshSessionId ?? null,
-      reuseOf: previousSession?.id ?? null,
+      // P2b: on rotation the previous session is deliberately NOT reused.
+      sessionId: rotate ? null : previousSession?.dshSessionId ?? null,
+      reuseOf: rotate ? null : previousSession?.id ?? null,
       timeoutMs: this.deps.config.runner.timeoutMs,
       silenceMs: this.deps.config.runner.silenceMs,
     }
