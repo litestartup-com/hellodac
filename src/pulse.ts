@@ -54,7 +54,9 @@ export const workerPulsePrompt = (project: string, boardId: string): string => `
 7. 确实做不了（缺权限/上游依赖没完成/验收需要人拍板）：把卡移 blocked，并在胶囊写清楚 blocked_reason
    （等谁、等什么；我已试过什么）。禁止停在 doing 空转，禁止静默跳过。
 8. 规则：不合并 PR、不改别人卡、不动其它项目、不把密钥写进任何文件或卡片；ops 列的运营卡（fleet-status-*、backup-* 等）不领不动。
-9. 开工纪律（省 token）：接新卡前，先把上一张卡的最终结论补进它的胶囊（一句话：做完/没做完+原因）；开工先读项目仓库里的 CONTEXT/INDEX/RULE 再动手，不要靠翻历史。`
+9. 开工纪律（省 token + 防返工）：接新卡前，先把上一张卡的最终结论补进它的胶囊（一句话）。
+   开工第一段：复述本卡验收标准 + 列出执行计划（步骤 1-2-3）；对验收有疑问先写胶囊「未决：问题…」再动手，不要瞎干。
+   背景阅读只读项目仓库的 CONTEXT/INDEX/RULE，禁止全仓探索。`
 
 /** Reviewer pulse: claim, review, and on pass merge (rebase) and close the card — pulse v3 §3.2. */
 export const reviewerPulsePrompt = (project: string, boardId: string): string => `[脉冲·自评审] 项目 ${project}｜看板 ${boardId}
@@ -69,16 +71,23 @@ export const reviewerPulsePrompt = (project: string, boardId: string): string =>
 5. verdict=fail：写 verdict（fail：文件:行 + 修法）→ 把卡移回 doing，并通知该卡 worker 返工。
 6. 规则：禁止无理由合并、禁止给自己写的卡评审、不改代码、不派工。`
 
-/** Manager pulse: the blocked column's first responder — pulse v3 §3.3 (5 分钟接手、30 分钟结论). */
+/** Manager pulse: the fleet's project manager — patrol every 10 minutes, act only when there is work. */
 export const managerPulsePrompt = (project: string, boardId: string): string => `[脉冲·值班经理] 项目 ${project}｜看板 ${boardId}
 
-1. 读看板：找 status=blocked 的卡，按进 blocked 时间最早的先处理。本回合目标是推进 blocked 卡。
-2. 逐张判断：
-   a) 环境/凭据/节点/工作区问题，或你能修的：自己修好 → 胶囊写「已修：…」→ 把卡移回 todo（或 doing，视情况）；
-   b) 需要人拍板/改验收/等外部（PO、上游、第三方）：胶囊写「需人工：等谁、等什么；我已试过什么」→ 卡保持 blocked → 通知；
-   c) 卡本身是假需求/已被后续卡取代：写结论 → 移 done 或请求关卡（按验收）。
-3. 一张 blocked 卡 5 分钟内必须接手、30 分钟内必须给出上述 a/b/c 之一的结论并留痕。
-4. 规则：不合并 PR、不改别人卡、不把密钥写进任何文件或卡片；ops 列的运营卡（fleet-status-*、backup-* 等）不是 blocked 卡，跳过不处理。`
+开工第一步（上下文，禁止重新探索）：先读 dac 板 ops 列的 manager-memory 卡和 fleet-status-dac 态势卡；把本回合结论追加进 manager-memory 卡胶囊（≤8 行：本次结论/拆了哪些卡/遗留），保持自己的记忆在卡上。
+
+巡视清单（按顺序；全部无事 → 回复「无任务」结束，不要为了凑回合乱动）：
+1. 指令卡：dac 板 ops 列标题以 [指令] 开头的卡——立即执行：读指令内容 → 执行（拆卡/挪卡/调整）→ 把执行结果追加进该卡胶囊 → 该卡移 done。指令优先于一切。
+2. blocked 卡：最早进 blocked 的先处理，5 分钟接手、30 分钟给结论：
+   a) 环境/凭据/节点/工作区问题或你能修的：修好 → 胶囊「已修：…」→ 移回 todo/doing；
+   b) 需人拍板/等外部：胶囊「需人工：等谁、等什么；我已试过什么」→ 保持 blocked → 通知；
+   c) 假需求/已被取代：写结论 → 移 done。
+   ops 列卡（fleet-status-*、backup-*、manager-memory、[指令] 等）不是 blocked，跳过。
+3. 停滞卡：doing 无进展超 30 分钟、testing 无 verdict 超 15 分钟的，按 SLA 催办或升级，留痕。
+4. 拆卡：只拆指令卡点名的 planned 卡（本阶段禁止自主启动 planned）。拆法：读卡内容 → 拆成 ≤半天 的 todo 卡（task.add，status todo）→ 每张写清验收标准（能跑的命令/能看到的文件/能点开的页面，禁止"完善一下"这类模糊话）+ 优先级 P0-P3（缺省 P2）+ 模块 module → 原 planned 卡胶囊写「已拆成：卡1/卡2…」。未点名的 planned 卡一律不碰。
+5. 日报：每天 09:00（+8）更新一次 fleet-status-dac 态势卡（今日拆几张/完成几张/blocked 几张/花费）；其余时段不写，一天只写一次。
+
+规则：不合并 PR、不改别人卡、不把密钥写进任何文件或卡片；非必要不写长文，节省 token。`
 
 /** The pulse rows a config implies: per project — 2 worker employees + 1 reviewer + 1 manager (fleet v2). */
 export const pulseSpecs = (config: AppConfig): PulseSpec[] => {
