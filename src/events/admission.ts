@@ -43,6 +43,7 @@ export const roleForKind = (kind: string): Role => {
   if (kind === 'testing.new') return 'reviewer'
   if (kind === 'sla:todo-unclaimed') return 'worker'
   if (kind === 'blocked' || kind.startsWith('sla:')) return 'manager'
+  if (kind === 'instruct' || kind === 'patrol') return 'manager'
   return 'worker'
 }
 
@@ -54,6 +55,8 @@ export const ownershipCheck = (kind: string, task: KanbanTask | undefined, mine:
   if (kind === 'doing.return') return task.status === 'doing' && mine ? null : 'not-mine: not my doing card'
   if (kind === 'verdict') return 'not-mine: verdict is content, rework arrives as doing.return'
   if (kind === 'blocked') return task.status === 'blocked' ? null : 'not-mine: no longer blocked'
+  // manager patrol/instruct rows carry no card-state claim: the manager decides on the board itself
+  if (kind === 'patrol' || kind === 'instruct') return null
   if (kind === 'sla:todo-unclaimed') return task.status === 'todo' && (task.assignee_id ?? '') === '' ? null : 'not-mine: taken meanwhile'
   if (kind === 'sla:testing-no-verdict') return task.status === 'testing' && (task.verdict ?? '').trim() === '' ? null : 'not-mine: resolved meanwhile'
   if (kind === 'sla:doing-stale' || kind === 'sla:doing-claimed-stale') return task.status === 'doing' ? null : 'not-mine: moved meanwhile'

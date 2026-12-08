@@ -89,7 +89,9 @@ export const requestAiTurn = async (deps: RequestDeps, row: QueueRow): Promise<R
   deps.log?.(`requestAiTurn: ${row.boardId}:${row.cardId} ${row.kind} -> ${cronId}`)
 
   const brief = buildCardBrief(built.ctx, row.cardId)
-  const result = await deps.scheduler.attempt(cronId, false, { cardId: row.cardId, policyAuthorized: true, cardBrief: brief })
+  const opts: { cardId?: string; policyAuthorized: true; cardBrief: string } = { policyAuthorized: true, cardBrief: brief }
+  if (row.cardId !== '') opts.cardId = row.cardId
+  const result = await deps.scheduler.attempt(cronId, false, opts)
   const reason = result.ran ? 'dispatched' : (result.skipped ?? result.message ?? 'unknown')
   const at = (deps.now ?? Date.now)()
   if (!result.ran && result.skipped === 'busy') {

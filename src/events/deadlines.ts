@@ -10,6 +10,7 @@ import { fetchKanbanBoard } from '../board/kanban.js'
 import type { KanbanTask } from '../board/kanban.js'
 import type { Db } from '../db/index.js'
 import { deadline, decisionQueue } from '../db/schema.js'
+import { isInstructionCard } from './intake.js'
 import { isTelemetryCard } from './intake.js'
 
 export interface DeadlineDeps {
@@ -99,6 +100,29 @@ export const refreshDeadlines = async (deps: DeadlineDeps, project: string, boar
       continue
     }
     void alive
+  }
+
+  // Fleet v2 manager patrol: when the board has blocked cards or [指令] cards, seed one pending
+  // 'patrol' row (the manager pulse's wake-up in dispatch mode, where the legacy timer is off).
+  const needsPatrol =
+    board.tasks.some((t) => t.status === 'blocked') ||
+    board.tasks.some((t) => t.status === 'ops' && isInstructionCard(t.title))
+  if (needsPatrol) {
+    const pending = deps.db
+      .select()
+      .from(decisionQueue)
+      .where(and(eq(decisionQueue.boardId, boardId), eq(decisionQueue.kind, 'patrol'), eq(decisionQueue.status, 'pending')))
+      .all()
+    if (pending.length === 0) {
+      deps.db
+        .insert(decisionQueue)
+        .values({
+          project, boardId, cardId: '', kind: 'patrol',
+          priority: 1, source: 'sla', fingerprint: 'patrol', nextEligibleAt: now,
+          status: 'pending', createdAt: now, updatedAt: now,
+        })
+        .run()
+    }
   }
   return { seeded, cleared }
 }

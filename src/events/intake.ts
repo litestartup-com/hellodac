@@ -25,8 +25,15 @@ const TRANSITION_OPS = new Set(['task.add', 'task.claim', 'task.move', 'task.set
 export const isTelemetryCard = (cardId: string): boolean =>
   cardId.startsWith('fleet-status-') || cardId === 'backup-heartbeat'
 
+/** Fleet v2: PO-assistant instruction cards wake the manager; other ops cards do not. */
+export const isInstructionCard = (title: unknown): boolean =>
+  typeof title === 'string' && title.trim().startsWith('[指令]')
+
 export const opToKind = (op: string, payload: Record<string, unknown> | undefined): string | null => {
-  if (op === 'task.add') return 'todo.new'
+  if (op === 'task.add') {
+    if (payload?.status === 'ops') return isInstructionCard(payload?.title) ? 'instruct' : null
+    return 'todo.new'
+  }
   if (op === 'task.claim') return 'claimed'
   if (op === 'task.set_verdict') return 'verdict'
   if (op === 'task.move') {
