@@ -37,7 +37,7 @@ export interface AdmissionContext {
 
 export type Verdict =
   | { ok: true }
-  | { ok: false; reason: string; deferMs?: number | undefined }
+  | { ok: false; reason: string; deferMs?: number | undefined; patient?: boolean | undefined }
 
 export const roleForKind = (kind: string): Role => {
   if (kind === 'testing.new') return 'reviewer'
@@ -104,8 +104,8 @@ export const admit = (
   if (b.spentTodayUsd >= b.globalDailyUsd) return { ok: false, reason: 'budget: global-daily' }
   if (b.spentTodayUsd >= b.projectDailyUsd) return { ok: false, reason: 'budget: project-daily' }
   if (b.spentHourUsd >= b.hourlyUsd) return { ok: false, reason: 'budget: hourly' }
-  // 8. concurrency
-  if (ctx.inflight >= ctx.maxInflight) return { ok: false, reason: 'concurrency: global', deferMs: 30_000 }
-  if (ctx.inflightForAgent >= ctx.maxPerAgentInflight) return { ok: false, reason: 'concurrency: agent', deferMs: 30_000 }
+  // 8. concurrency — a busy fleet queues the work instead of dropping it (patient: retry forever until a slot frees)
+  if (ctx.inflight >= ctx.maxInflight) return { ok: false, reason: 'concurrency: global', deferMs: 30_000, patient: true }
+  if (ctx.inflightForAgent >= ctx.maxPerAgentInflight) return { ok: false, reason: 'concurrency: agent', deferMs: 30_000, patient: true }
   return { ok: true }
 }
