@@ -44,12 +44,13 @@ const mkDeps = (over: Partial<Parameters<typeof requestAiTurn>[0]> & { scheduler
   return { deps, prompts }
 }
 
-test('requestAiTurn: admits, points the card, dispatches to the pulse cron', async () => {
+test('requestAiTurn: admits, points the card, dispatches to an employee pulse cron', async () => {
   const { deps, prompts } = mkDeps()
   const out = await requestAiTurn(deps, row())
   assert.equal(out.ok, true)
   assert.equal(out.runId, 'r1')
-  assert.deepEqual(prompts[0], { cronId: 'pulse:dac:worker', cardId: 'c1' })
+  assert.equal(prompts[0]!.cronId, 'pulse:dac:worker:1', 'fleet v2: the worker dispatches to an employee row')
+  assert.equal(prompts[0]!.cardId, 'c1')
 })
 
 test('requestAiTurn: double gate refuses budget breaches', async () => {
@@ -77,7 +78,7 @@ test('cronIdFor: pulse ids per board and role', () => {
 test('requestAiTurn: mirrors the outcome onto the switch row for the schedules page', async () => {
   const db = openDb(':memory:').db
   db.insert(agent).values({ id: 'kanban-dev-1', name: 'kanban-dev-1', workspacePath: '/tmp/w', endpoint: 'w', createdAt: 0 }).run()
-  db.insert(cron).values({ id: 'pulse:dac:worker', name: 'pulse worker · dac', agentId: 'kanban-dev-1', schedule: '*/10 * * * *', timezone: 'UTC', enabled: 1, prompt: 'p', consecutiveFailures: 0, createdAt: 0 }).run()
+  db.insert(cron).values({ id: 'pulse:dac:worker:1', name: 'pulse worker 1 · dac', agentId: 'kanban-dev-1', schedule: '*/10 * * * *', timezone: 'UTC', enabled: 1, prompt: 'p', consecutiveFailures: 0, createdAt: 0 }).run()
   db.insert(decisionQueue).values(row()).run()
   const deps = {
     db,
@@ -89,4 +90,28 @@ test('requestAiTurn: mirrors the outcome onto the switch row for the schedules p
   const c = db.select().from(cron).all()[0]
   assert.equal(c?.lastState, 'done')
   assert.equal(c?.lastRunAt, 1_000_000)
+})
+
+test('requestAiTurn: all employees busy → patient defer, the dispatch never runs', async () => {
+  const db = openDb(':memory:').db
+  const { run } = await import('../db/schema.js')
+  db.insert(agent).values({ id: 'kanban-dev-1', name: 'kanban-dev-1', workspacePath: '/tmp/w', endpoint: 'w', createdAt: 0 }).run()
+  db.insert(decisionQueue).values(row()).run()
+  for (const cronId of ['pulse:dac:worker:1', 'pulse:dac:worker:2']) {
+    db.insert(cron).values({ id: cronId, name: cronId, agentId: 'kanban-dev-1', schedule: '*/10 * * * *', timezone: 'UTC', enabled: 1, prompt: 'p', consecutiveFailures: 0, createdAt: 0 }).run()
+    db.insert(run).values({ id: `r-${cronId}`, agentId: 'kanban-dev-1', cronId, trigger: 'cron', state: 'running', startedAt: 1 }).run()
+  }
+  let attempts = 0
+  const deps = {
+    db,
+    scheduler: { attempt: async () => { attempts += 1; return { ran: true, skipped: null, runId: 'r1', state: 'done', message: null } } },
+    buildContext: async () => ({ ctx: ctx(), duplicatePending: false, mine: true }),
+    now: () => 1_000_000,
+  }
+  const out = await requestAiTurn(deps, row())
+  assert.equal(out.ok, false)
+  assert.match(out.reason, /busy/)
+  assert.equal(out.deferMs, 30_000)
+  assert.equal(out.patient, true)
+  assert.equal(attempts, 0, 'no employee slot → the scheduler is never called')
 })

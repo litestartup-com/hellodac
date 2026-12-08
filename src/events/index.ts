@@ -52,7 +52,7 @@ export const startV3Pipeline = (deps: V3PipelineDeps): (() => void) => {
             { db: deps.db, scheduler, buildContext: async () => built, now: deps.now, log: deps.log },
             row,
           )
-          return { ok: out.ok, reason: out.reason }
+          return { ok: out.ok, reason: out.reason, deferMs: out.deferMs, patient: out.patient }
         }
       : undefined
   const timer = setInterval(() => {

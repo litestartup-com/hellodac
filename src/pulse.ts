@@ -44,21 +44,22 @@ export const pulseOffset = (project: string, role: PulseRole): number => {
 export const workerPulsePrompt = (project: string, boardId: string): string => `[脉冲·自领卡] 项目 ${project}｜看板 ${boardId}
 
 1. 先看你名下正在做的卡（doing 且 assignee 是你）：有就继续它，开工前读它的 capsule（没有 capsule 就先写一个再干）。一次只做一张。
-2. 没有自己的 doing 卡时，读看板找 status=todo 且无 assignee 的卡，按 id 最小优先，用 task.claim 领一张（会自动进 doing）。
+2. 没有自己的 doing 卡时，读看板找 status=todo 且无 assignee 的卡，按 **优先级 priority（P0→P3，缺省 P2）→ 模块 module（优先接你上一卡所在模块的队头）→ id 最小** 领一张（用 task.claim，会自动进 doing）。
 3. 也没有可领的：回复「空闲」并结束，不要建卡、不要派工、不要动别人的卡。
-4. 你名下的 doing 卡 ≥ 2 时不要再领新卡。
+4. 你名下的 doing 卡 ≥ 1 时不要再领新卡（WIP=1，一员工一卡）。
 5. 干活过程中：每完成一个可验证步骤、或最长每 20 分钟，用 task.set_capsule 更新这张卡的胶囊：
    任务 / 状态 / 决定 / 改动（分支+commit+未提交摘要）/ 环境 / 下一步 / 坑 / 未决。只写结构化摘要，不贴 transcript，不写密钥。
 6. 做完：推分支、开 PR、把卡移到 testing（verdict 由 reviewer 写，你不要写）。挂 PR 链接用 task.link_ext，
    fields 必须写 {pr_url: "https://..."}——引擎只读 pr_url 字段；不要用 {url,label} 这种写法。
 7. 确实做不了（缺权限/上游依赖没完成/验收需要人拍板）：把卡移 blocked，并在胶囊写清楚 blocked_reason
    （等谁、等什么；我已试过什么）。禁止停在 doing 空转，禁止静默跳过。
-8. 规则：不合并 PR、不改别人卡、不动其它项目、不把密钥写进任何文件或卡片；ops 列的运营卡（fleet-status-*、backup-* 等）不领不动。`
+8. 规则：不合并 PR、不改别人卡、不动其它项目、不把密钥写进任何文件或卡片；ops 列的运营卡（fleet-status-*、backup-* 等）不领不动。
+9. 开工纪律（省 token）：接新卡前，先把上一张卡的最终结论补进它的胶囊（一句话：做完/没做完+原因）；开工先读项目仓库里的 CONTEXT/INDEX/RULE 再动手，不要靠翻历史。`
 
 /** Reviewer pulse: claim, review, and on pass merge (rebase) and close the card — pulse v3 §3.2. */
 export const reviewerPulsePrompt = (project: string, boardId: string): string => `[脉冲·自评审] 项目 ${project}｜看板 ${boardId}
 
-1. 读看板 ${boardId}：找 status=testing 且 verdict 为空的卡，或有 open PR 尚未评审的卡；一次只接一个。认领：写 reviewed_at（task.claim 或等价 op）。
+1. 读看板 ${boardId}：找 status=testing 且 verdict 为空的卡，按 **优先级 priority（P0→P3，缺省 P2）→ id 最小** 接队头一张；一次只接一个（测试并发 1）。认领：写 reviewed_at（task.claim 或等价 op）。
 2. 没有可评审的：回复「空闲」并结束。
 3. 只读评审：读 diff、跑只读检查，对照 acceptance 逐条给结论。
 4. verdict=pass：写 verdict（通过理由）→ 若 PR 是草稿先摘草稿 → 用 gitea API 合并该 PR（rebase，Do=rebase）→
@@ -79,25 +80,30 @@ export const managerPulsePrompt = (project: string, boardId: string): string => 
 3. 一张 blocked 卡 5 分钟内必须接手、30 分钟内必须给出上述 a/b/c 之一的结论并留痕。
 4. 规则：不合并 PR、不改别人卡、不把密钥写进任何文件或卡片；ops 列的运营卡（fleet-status-*、backup-* 等）不是 blocked 卡，跳过不处理。`
 
-/** The pulse rows a config implies: worker + reviewer + manager per project (pulse v3 §3.1–3.3). */
+/** The pulse rows a config implies: per project — 2 worker employees + 1 reviewer + 1 manager (fleet v2). */
 export const pulseSpecs = (config: AppConfig): PulseSpec[] => {
   const specs: PulseSpec[] = []
   for (const [projectId, project] of Object.entries(config.projects ?? {})) {
     const boardId = project.boardId
     for (const role of ['worker', 'reviewer', 'manager'] as const) {
       const offset = pulseOffset(projectId, role)
-      specs.push({
-        id: `pulse:${projectId}:${role}`,
-        name: `pulse ${role} · ${projectId}`,
-        role,
-        project: projectId,
-        schedule: `${offset}-59/10 * * * *`,
-        prompt:
-          role === 'worker' ? workerPulsePrompt(projectId, boardId) : role === 'reviewer' ? reviewerPulsePrompt(projectId, boardId) : managerPulsePrompt(projectId, boardId),
-        /** manager rows start enabled: in dispatch mode the legacy timer skips pulse:* rows (rc3),
-         *  and v3's attempt() requires the row to be on. In legacy mode they behave like any schedule. */
-        enabled: 1,
-      })
+      // Fleet v2: 员工 = 常驻会话。每个 worker 两名员工（最小 & 默认 2），各有自己的 pulse 行 = 自己的会话。
+      const employees = role === 'worker' ? 2 : 1
+      for (let e = 1; e <= employees; e++) {
+        const id = role === 'worker' ? `pulse:${projectId}:worker:${e}` : `pulse:${projectId}:${role}`
+        specs.push({
+          id,
+          name: role === 'worker' ? `pulse worker ${e} · ${projectId}` : `pulse ${role} · ${projectId}`,
+          role,
+          project: projectId,
+          schedule: `${(offset + e - 1) % 10}-59/10 * * * *`,
+          prompt:
+            role === 'worker' ? workerPulsePrompt(projectId, boardId) : role === 'reviewer' ? reviewerPulsePrompt(projectId, boardId) : managerPulsePrompt(projectId, boardId),
+          /** rows start enabled: in dispatch mode the legacy timer skips pulse:* rows (rc3),
+           *  and v3's attempt() requires the row to be on. In legacy mode they behave like any schedule. */
+          enabled: 1,
+        })
+      }
     }
   }
   return specs
@@ -108,6 +114,8 @@ export interface PulseSyncResult {
   updated: string[]
   /** Pulses that could not be created because no agent carries that role for that project yet. */
   skipped: Array<{ id: string; reason: string }>
+  /** Fleet v2: legacy single worker rows renamed to employee 1. */
+  renamed: string[]
 }
 
 /**
@@ -118,6 +126,19 @@ export const ensurePulses = (db: Db, config: AppConfig, now: number = Date.now()
   const created: string[] = []
   const updated: string[] = []
   const skipped: Array<{ id: string; reason: string }> = []
+  const renamed: string[] = []
+
+  // Fleet v2: the legacy single worker row becomes employee 1 (same id space, keeps its state).
+  for (const projectId of Object.keys(config.projects ?? {})) {
+    const old = `pulse:${projectId}:worker`
+    const first = `pulse:${projectId}:worker:1`
+    const existsOld = db.select().from(schema.cron).where(eq(schema.cron.id, old)).get()
+    const existsFirst = db.select().from(schema.cron).where(eq(schema.cron.id, first)).get()
+    if (existsOld !== undefined && existsFirst === undefined) {
+      db.update(schema.cron).set({ id: first }).where(eq(schema.cron.id, old)).run()
+      renamed.push(old)
+    }
+  }
 
   for (const spec of pulseSpecs(config)) {
     const target = resolveDispatchTarget(
@@ -161,5 +182,5 @@ export const ensurePulses = (db: Db, config: AppConfig, now: number = Date.now()
     }
   }
 
-  return { created, updated, skipped }
+  return { created, updated, skipped, renamed }
 }

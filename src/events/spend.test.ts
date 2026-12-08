@@ -4,7 +4,9 @@ import { openDb } from '../db/index.js'
 import { agent, run, usageRecord } from '../db/schema.js'
 import { fleetSpend, spendAlerts } from './spend.js'
 
-const NOW = Date.now()
+// Fixed midday anchor: the -4h seed must stay inside the same UTC day (the test used to flake
+// between 00:00 and 04:00 UTC, when Date.now() - 4h landed on the previous day).
+const NOW = Date.UTC(2026, 0, 15, 12, 0)
 
 test('fleetSpend: today, hour and per-role split', () => {
   const db = openDb(':memory:').db

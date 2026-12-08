@@ -123,8 +123,11 @@ export const scheduleProblem = (pattern: string, timezone: string): string | nul
 
 type CronRow = typeof schema.cron.$inferSelect
 
-export const pointedPrompt = (cardId: string, base: string): string =>
-  `本回合目标卡：${cardId}。先读该卡并确认它仍符合领取/评审条件；符合才行动，不符合就报告并结束本回合。\n\n${base}`
+export const pointedPrompt = (cardId: string, base: string, brief?: string | null): string => {
+  const head = `本回合目标卡：${cardId}。先读该卡并确认它仍符合领取/评审条件；符合才行动，不符合就报告并结束本回合。`
+  if (brief === undefined || brief === null || brief === '') return `${head}\n\n${base}`
+  return `${head}\n\n【开工包 · fleet v2】${brief}\n\n${base}`
+}
 
 export class Scheduler {
   private readonly jobs = new Map<string, Cron>()
@@ -276,7 +279,7 @@ export class Scheduler {
    * `force` is the "run it now" button: it ignores both the enabled flag and the
    * budget, because you asked for this one explicitly and are watching it.
    */
-  async attempt(cronId: string, _force = false, opts: { cardId?: string; policyAuthorized?: boolean } = {}): Promise<CronAttempt> {
+  async attempt(cronId: string, _force = false, opts: { cardId?: string; policyAuthorized?: boolean; cardBrief?: string | null } = {}): Promise<CronAttempt> {
     const row = this.row(cronId)
     if (row === undefined) {
       return { cronId, ran: false, skipped: 'misconfigured', runId: null, state: 'missed', message: 'no such schedule' }
@@ -394,7 +397,7 @@ export class Scheduler {
     const input = {
       agent,
       upstream,
-      prompt: opts.cardId !== undefined ? pointedPrompt(opts.cardId, row.prompt) : row.prompt,
+      prompt: opts.cardId !== undefined ? pointedPrompt(opts.cardId, row.prompt, opts.cardBrief) : row.prompt,
       trigger: 'cron' as const,
       cronId: row.id,
       // P10: one session per (agent, project) -- reuse the last successful session of this schedule so

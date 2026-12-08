@@ -15,6 +15,8 @@ export interface AdmissionVerdict {
   reason: string
   /** set to postpone; the row stays pending and becomes eligible again at now + deferMs */
   deferMs?: number | undefined
+  /** patient deferrals (e.g. every employee busy) retry indefinitely without burning attempts */
+  patient?: boolean | undefined
 }
 
 export type Admit = (row: QueueRow) => Promise<AdmissionVerdict>
@@ -57,10 +59,15 @@ export const runConsumer = async (deps: ConsumeDeps): Promise<ConsumeResult> => 
       result.admitted += 1
       continue
     }
-    if (verdict.deferMs !== undefined && row.attempts + 1 < maxAttempts) {
+    if (verdict.deferMs !== undefined && (verdict.patient === true || row.attempts + 1 < maxAttempts)) {
       deps.db
         .update(decisionQueue)
-        .set({ nextEligibleAt: now + verdict.deferMs, attempts: row.attempts + 1, reason: verdict.reason, updatedAt: now })
+        .set({
+          nextEligibleAt: now + verdict.deferMs,
+          attempts: verdict.patient === true ? row.attempts : row.attempts + 1,
+          reason: verdict.reason,
+          updatedAt: now,
+        })
         .where(eq(decisionQueue.id, row.id))
         .run()
       result.deferred += 1

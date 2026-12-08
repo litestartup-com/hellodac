@@ -3,14 +3,51 @@
  * the eight-gate admission is applied twice (I2 double gate), then the run is dispatched with the
  * card id pointed into the prompt (点名制). There is no force path.
  */
-import { eq } from 'drizzle-orm'
+import { and, count, eq } from 'drizzle-orm'
 import { admit, roleForKind } from './admission.js'
 import type { AdmissionContext, Role } from './admission.js'
 import type { QueueRow } from './consume.js'
-import { cron, pulseState } from '../db/schema.js'
+import { cron, pulseState, run } from '../db/schema.js'
 import type { Db } from '../db/index.js'
 
 export const cronIdFor = (boardId: string, role: Role): string => `pulse:${boardId}:${role}`
+
+/** Fleet v2: worker employees are `pulse:<board>:worker:1/2`; each row holds its own session. */
+export const workerCronIds = (boardId: string): string[] => [`pulse:${boardId}:worker:1`, `pulse:${boardId}:worker:2`]
+
+/** Pick the idle employee (no running turn on its row); null = every employee busy. */
+export const pickWorkerCronId = (db: Db, boardId: string): string | null => {
+  for (const id of workerCronIds(boardId)) {
+    const n = db
+      .select({ n: count() })
+      .from(run)
+      .where(and(eq(run.cronId, id), eq(run.state, 'running')))
+      .all()[0]?.n ?? 0
+    if (n === 0) return id
+  }
+  return null
+}
+
+/** 开工包: the card itself + the project's freshest capsules, so the employee starts warm. */
+export const buildCardBrief = (ctx: AdmissionContext, cardId: string): string => {
+  const tasks = ctx.tasks ?? []
+  const card = tasks.find((t) => t.id === cardId)
+  if (card === undefined) return ''
+  const line = (s: string | null | undefined, cap: number): string => (s ?? '').replace(/\s+/g, ' ').trim().slice(0, cap)
+  const parts = [
+    `卡单：${line(card.title, 200)}`,
+    `验收标准：${line(card.acceptance, 400) || '（卡上未写）'}`,
+    `描述：${line(card.desc, 400) || '（无）'}`,
+    `本卡胶囊：${line(card.capsule, 800) || '（无）'}`,
+  ]
+  const others = tasks
+    .filter((t) => t.id !== cardId && (t.capsule ?? '').trim() !== '')
+    .slice(0, 5)
+    .map((t) => `- [${t.status}] ${line(t.id, 40)}: ${line(t.capsule, 160)}`)
+  if (others.length > 0) parts.push(`同项目最近便签：\n${others.join('\n')}`)
+  parts.push('开工先读项目仓库里的 CONTEXT/INDEX/RULE 再动手。')
+  return parts.join('\n')
+}
 
 export interface AttemptResult {
   ran: boolean
@@ -23,7 +60,7 @@ export interface AttemptResult {
 export interface RequestDeps {
   db: Db
   scheduler: {
-    attempt: (cronId: string, force: boolean, opts: { cardId?: string; policyAuthorized?: boolean }) => Promise<AttemptResult>
+    attempt: (cronId: string, force: boolean, opts: { cardId?: string; policyAuthorized?: boolean; cardBrief?: string | null }) => Promise<AttemptResult>
   }
   /** builds the admission context for a row (board snapshot, budgets, inflight, cooldowns) */
   buildContext: (row: QueueRow) => Promise<{ ctx: AdmissionContext; duplicatePending: boolean; mine: boolean }>
@@ -31,7 +68,7 @@ export interface RequestDeps {
   log?: ((message: string) => void) | undefined
 }
 
-export interface RequestOutcome { ok: boolean; reason: string; runId: string | null; state: string | null }
+export interface RequestOutcome { ok: boolean; reason: string; runId: string | null; state: string | null; deferMs?: number; patient?: boolean }
 
 export const requestAiTurn = async (deps: RequestDeps, row: QueueRow): Promise<RequestOutcome> => {
   const built = await deps.buildContext(row)
@@ -44,12 +81,26 @@ export const requestAiTurn = async (deps: RequestDeps, row: QueueRow): Promise<R
   if (!second.ok) return { ok: false, reason: `double-gate: ${second.reason}`, runId: null, state: null }
 
   const role = roleForKind(row.kind)
-  const cronId = cronIdFor(row.boardId, role)
+  const cronId = role === 'worker' ? pickWorkerCronId(deps.db, row.boardId) : cronIdFor(row.boardId, role)
+  if (cronId === null) {
+    // Fleet v2: every employee busy → 排队重试，不丢单。patient 让该行无限 30s 重试，直到有员工腾出来。
+    return { ok: false, reason: 'busy: all employees have a running turn', runId: null, state: null, deferMs: 30_000, patient: true }
+  }
   deps.log?.(`requestAiTurn: ${row.boardId}:${row.cardId} ${row.kind} -> ${cronId}`)
 
-  const result = await deps.scheduler.attempt(cronId, false, { cardId: row.cardId, policyAuthorized: true })
+  const brief = buildCardBrief(built.ctx, row.cardId)
+  const result = await deps.scheduler.attempt(cronId, false, { cardId: row.cardId, policyAuthorized: true, cardBrief: brief })
   const reason = result.ran ? 'dispatched' : (result.skipped ?? result.message ?? 'unknown')
   const at = (deps.now ?? Date.now)()
+  if (!result.ran && result.skipped === 'busy') {
+    // Fleet v2: scheduler-level slot busy → 排队重试（patient），不记录派发（冷却不因此计时）。
+    deps.db
+      .update(cron)
+      .set({ lastRunAt: at, lastState: 'missed' })
+      .where(eq(cron.id, cronId))
+      .run()
+    return { ok: false, reason: `busy: ${result.message ?? 'no session slot'}`, runId: null, state: null, deferMs: 30_000, patient: true }
+  }
   // Keep the operator's switch row honest: in dispatch mode the legacy timer no longer touches
   // pulse rows, so v3 mirrors the outcome onto the row the schedules page displays.
   deps.db
