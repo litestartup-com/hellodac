@@ -47,6 +47,9 @@ export const conditionOf = (t: KanbanTask): string | null => {
   if (isTelemetryCard(t.id)) return null
   if (t.status === 'todo' && (t.assignee_id ?? '') === '') return 'todo-unclaimed'
   if (t.status === 'testing' && (t.verdict ?? '').trim() === '') return 'testing-no-verdict'
+  // fleet v2: a fail verdict left in testing (the reviewer wrote fail but didn't return the card) must
+  // not sit forever — wake the reviewer to complete the return-to-doing rework loop.
+  if (t.status === 'testing' && (t.verdict ?? '').trim().startsWith('fail')) return 'testing-fail-unreturned'
   if (t.status === 'doing' && (t.assignee_id ?? '') !== '') {
     // pulse v3 §5: a claimed card with no ops for 30 minutes → the manager takes over
     const claimed = Date.parse(t.claimed_at ?? '')

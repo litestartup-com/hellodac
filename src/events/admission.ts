@@ -42,7 +42,7 @@ export type Verdict =
 export const roleForKind = (kind: string): Role => {
   if (kind === 'testing.new') return 'reviewer'
   if (kind === 'sla:todo-unclaimed') return 'worker'
-  if (kind === 'sla:testing-no-verdict') return 'reviewer' // a verdict-less testing card wakes the reviewer, not the manager
+  if (kind === 'sla:testing-no-verdict' || kind === 'sla:testing-fail-unreturned') return 'reviewer' // verdict-less / stuck-fail testing cards wake the reviewer, not the manager
   if (kind === 'blocked' || kind.startsWith('sla:')) return 'manager'
   if (kind === 'instruct' || kind === 'patrol') return 'manager'
   return 'worker'
@@ -60,6 +60,7 @@ export const ownershipCheck = (kind: string, task: KanbanTask | undefined, mine:
   if (kind === 'blocked') return task.status === 'blocked' ? null : 'not-mine: no longer blocked'
   if (kind === 'sla:todo-unclaimed') return task.status === 'todo' && (task.assignee_id ?? '') === '' ? null : 'not-mine: taken meanwhile'
   if (kind === 'sla:testing-no-verdict') return task.status === 'testing' && (task.verdict ?? '').trim() === '' ? null : 'not-mine: resolved meanwhile'
+  if (kind === 'sla:testing-fail-unreturned') return task.status === 'testing' && (task.verdict ?? '').trim().startsWith('fail') ? null : 'not-mine: resolved meanwhile'
   if (kind === 'sla:doing-stale' || kind === 'sla:doing-claimed-stale') return task.status === 'doing' ? null : 'not-mine: moved meanwhile'
   if (kind === 'sla:blocked') return 'latch: handled by the S4 code path, no AI'
   return 'not-mine: unknown kind'
