@@ -55,7 +55,9 @@ export const ownershipCheck = (kind: string, task: KanbanTask | undefined, mine:
   if (task === undefined) return 'not-mine: card gone'
   if (kind === 'todo.new') return task.status === 'todo' && (task.assignee_id ?? '') === '' ? null : 'not-mine: already taken'
   if (kind === 'testing.new') return task.status === 'testing' && (task.verdict ?? '').trim() === '' ? null : 'not-mine: verdict already written'
-  if (kind === 'doing.return') return task.status === 'doing' && mine ? null : 'not-mine: not my doing card'
+  // fleet v2: both employee rows share one agent id, and the rework card belongs to the project
+  // regardless of which session claims it — the doing state is the claim, not the assignee string.
+  if (kind === 'doing.return') return task.status === 'doing' ? null : 'not-mine: moved meanwhile'
   if (kind === 'verdict') return 'not-mine: verdict is content, rework arrives as doing.return'
   if (kind === 'blocked') return task.status === 'blocked' ? null : 'not-mine: no longer blocked'
   if (kind === 'sla:todo-unclaimed') return task.status === 'todo' && (task.assignee_id ?? '') === '' ? null : 'not-mine: taken meanwhile'
