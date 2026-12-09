@@ -45,7 +45,9 @@ export const makePulseGate = (deps: PulseGateDeps = {}): PulseGate => {
       }
       if (input.role === 'reviewer') {
         const waiting = tasks.filter((t) => t.status === 'testing' && (t.verdict ?? '').trim() === '')
-        if (waiting.length === 0) return { skip: true, reason: 'no card waiting for a verdict' }
+        // fleet v2: a fail verdict left in testing is also the reviewer's work (rule 1b: return it to doing)
+        const stuckFail = tasks.filter((t) => t.status === 'testing' && (t.verdict ?? '').trim().startsWith('fail'))
+        if (waiting.length === 0 && stuckFail.length === 0) return { skip: true, reason: 'no card waiting for a verdict' }
         return { skip: false }
       }
       return { skip: false }
