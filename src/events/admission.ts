@@ -49,7 +49,7 @@ export const roleForKind = (kind: string): Role => {
 }
 
 /** G4 ownership: does the current card state still match what this event claims? */
-export const ownershipCheck = (kind: string, task: KanbanTask | undefined, mine: boolean): string | null => {
+export const ownershipCheck = (kind: string, task: KanbanTask | undefined, _mine: boolean): string | null => {
   // manager patrol/instruct rows carry no card-state claim: the manager decides on the board itself
   if (kind === 'patrol' || kind === 'instruct') return null
   if (task === undefined) return 'not-mine: card gone'
