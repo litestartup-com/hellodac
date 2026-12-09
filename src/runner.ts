@@ -64,6 +64,10 @@ export interface RunInput {
   trigger: RunTrigger
   cronId?: string | null
   idempotencyKey?: string | null
+  /** Fleet R11-C: the board card this run works on (persisted for reuse and for the UI). */
+  cardId?: string | null
+  /** Fleet R11-C: the run whose session this one continues. */
+  reuseOf?: string | null
   /**
    * Whose account this turn goes on (a public-API key). **It must be written when the run row is created**, not filled
    * in afterwards: the concurrency cap (how many turns run at once under one key) is visible from this column while they
@@ -85,6 +89,8 @@ export interface RunInput {
    * earlier turns because the session is the same one.
    */
   sessionId?: string | null
+  /** P3: per-card working directory (a git worktree); absent = the agent workspace. */
+  cwd?: string | null
   /** The chat this turn belongs to, recorded on the run row. */
   chatId?: string | null
   onSession?: (sessionId: string) => void
@@ -190,6 +196,8 @@ export const runAgent = async (deps: RunnerDeps, input: RunInput): Promise<RunOu
         chatId: input.chatId ?? null,
         sourceChatId: input.sourceChatId ?? null,
         cronId: input.cronId ?? null,
+        cardId: input.cardId ?? null,
+        reuseOf: input.reuseOf ?? null,
         dshSessionId: input.sessionId ?? null,
         trigger: input.trigger,
         idempotencyKey: input.idempotencyKey ?? null,
@@ -354,6 +362,8 @@ export const runAgent = async (deps: RunnerDeps, input: RunInput): Promise<RunOu
           outcome: null,
           createdAt: now(),
           resolvedAt: null,
+          // Fleet P5-7: stamp the agent's project so the queue can be partitioned; null = fleet-level.
+          projectId: agent.projectId ?? null,
         })
         .onConflictDoNothing()
         .run()
@@ -536,7 +546,20 @@ export const runAgent = async (deps: RunnerDeps, input: RunInput): Promise<RunOu
       // apiproxy has no adopt/resume concept; prompt is the universal entry.
       // For a new session, create first; for an existing one, just prompt.
       if (input.sessionId === undefined || input.sessionId === null) {
-        const created = await upstream.createSession(agent.workspacePath, agent.preset)
+        // P3: a card's session is created inside its own worktree; a missing directory (the agent has
+        // not created it yet) falls back to the agent workspace instead of failing the whole run.
+        const wanted = input.cwd ?? null
+        let created
+        if (wanted !== null) {
+          try {
+            created = await upstream.createSession(wanted, agent.preset)
+          } catch (error) {
+            log?.warn(`run ${runId}: worktree cwd ${wanted} unusable (${error instanceof Error ? error.message : String(error)}), using the agent workspace`)
+            created = await upstream.createSession(agent.workspacePath, agent.preset)
+          }
+        } else {
+          created = await upstream.createSession(agent.workspacePath, agent.preset)
+        }
         turnState.sessionId = created.sessionId
         // P0.5 host behaviour: the create response normally carries no model (the host has its own
         // default); whatever it does carry is the host's own statement, so it wins over the pin below.
@@ -544,8 +567,19 @@ export const runAgent = async (deps: RunnerDeps, input: RunInput): Promise<RunOu
         // Hive P0: pin the sandbox mode on the session before the first prompt (a sandbox/mode log
         // event, restored by the cold-wake replay, persistent after one call). The continued path already set its mode at creation.
         if (agent.sandboxMode !== null) {
+          // The third tier needs the node's allowFullAccess unlock (facade settings). A node without it
+          // rejects danger-full-access (400 invalid_mode) — fall back to workspace-write, which is the
+          // standard write tier, instead of failing the whole turn.
+          let mode = agent.sandboxMode
+          if (mode === 'danger-full-access') {
+            const unlocked = await upstream.allowsFullAccess?.().catch(() => false) ?? false
+            if (!unlocked) {
+              log?.warn(`run ${runId}: node ${upstream.id} has no allowFullAccess unlock; danger-full-access falls back to workspace-write`)
+              mode = 'workspace-write'
+            }
+          }
           // An optional port capability: a plug without it is skipped (the facade plug must implement it).
-          await upstream.setSandboxMode?.(turnState.sessionId, agent.sandboxMode)
+          await upstream.setSandboxMode?.(turnState.sessionId, mode)
         }
         // A freshly created session = live: the deferred sandbox override is pinned right now (chat.accessModeOverride;
         // 2026-09-11: the host only allows pinning a live session, so the runner does the between-turns switches on its behalf).

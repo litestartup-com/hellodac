@@ -14,8 +14,6 @@ const DSH_VERSION = process.env.DSH_VERSION ?? '0.2.0-rc.2'
 // gateway field; a standing check-docs.mjs assertion).
 const GATEWAY_REF_BY_VERSION = {
   '0.2.0-rc.2': 'github:litestartup-com/dsh-api-gateway#398ea94',
-  '0.2.1-rc.5': 'github:litestartup-com/dsh-api-gateway#f73cc2d',
-  '0.2.2-rc.5': 'github:litestartup-com/dsh-api-gateway#f73cc2d',
   '0.1.5-rc.2': 'github:litestartup-com/dsh-api-gateway#b592b4f',
   '0.1.2-rc.1': 'github:litestartup-com/dsh-api-gateway#b592b4f',
 }
@@ -110,15 +108,6 @@ const LEGACY_PEER_PINS = {
     '@deepseek-ai/dsh-util-workspace-path': '0.2.0-rc.2',
     '@deepseek-ai/dsh-workflow': '0.2.0-rc.2',
   },
-  // 0.2.1 corridor (align-26, align-03): pin the three facade peers to the matching 0.2.1-rc.5 versions
-  // so strict peer resolution converges on the 0.2.1 line instead of the facade's `^0.2.2-0` arm pulling
-  // dsh-settings@0.2.2-rc.5 (cordis 4.1) -> ERESOLVE. No --legacy-peer-deps (measured by lock:profile).
-  // Kept word-for-word in sync with src/host-node/profile.ts.
-  '0.2.1-rc.5': {
-    '@deepseek-ai/dsh-sandbox-policy': '0.2.1-rc.5',
-    '@deepseek-ai/dsh-session': '0.2.1-rc.5',
-    '@deepseek-ai/dsh-settings': '0.2.1-rc.5',
-  },
 }
 
 // Version-line gate (upgrade cards J1-15/J1-22, dsh-facts §18.6/§18.10): patchReload was dropped from
@@ -164,12 +153,9 @@ writeFileSync(`${out}/package.json`, manifest, 'utf8')
 // Profile dependency installation moved to npm (see execFileSync below): pnpm@9 fails to resolve the inner
 // prerelease range of 0.1.2-rc.1, and pnpm@11's onlyBuiltDependencies allowlist stops working -- both nailed down by
 // two server builds; the same version set under npm demonstrably resolves and runs native build scripts with the old semantics.
-// Both host and port pass the CLI through as dynamic expressions (a hard-coded value would override --host/--port).
-// Host defaults to 0.0.0.0 for the legacy lines (they predate the wildcard restriction and keep their prod-proven
-// shape), but the entrypoint passes --host <container-ip> on the 0.2.x lines: DSH 0.2.1+ rejects the wildcard bind
-// (dsh-host-webserver: "binding every interface would expose remote code execution"), so a managed node must bind its
-// concrete hive-network address for the manager to reach it (align-01 pilot finding).
-let patchYaml = "- id: webserver\n  config:\n    host: !!js ctx.webStartup.host ?? '0.0.0.0'\n    port: !!js ctx.webStartup.port ?? 3080\n"
+// The port passes CLI --port through as a dynamic expression (a hard-coded 3080 would override --port, every node would
+// listen on 3080 and the manager's probes of 3081/3082 would all fetch-fail -- a pit hit in the container).
+let patchYaml = "- id: webserver\n  config:\n    host: '0.0.0.0'\n    port: !!js ctx.webStartup.port ?? 3080\n"
 if (!isLegacyLine) patchYaml += '- id: session-log-deepseek\n  config:\n    enabled: false\n'
 writeFileSync(`${out}/cordis.patch.yml`, patchYaml, 'utf8')
 // Seed version marker: the entrypoint uses it to decide whether an old profile in the volume needs re-seeding (image upgrade self-heal)

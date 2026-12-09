@@ -323,6 +323,47 @@ code {
   padding: 0 6px;
 }
 
+/* Fleet P5-5: the agent tree is grouped by project -- a section header (project name + optional board
+   link) above each group's worker nodes. The header is quiet so the agents stay the visual anchor. */
+.tree-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 6px;
+}
+
+.tree-section-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 2px 6px 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.tree-section-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-section-board {
+  margin-left: auto;
+  color: var(--side-accent-fg, var(--accent));
+  font-weight: 500;
+  text-decoration: none;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.tree-section-board:hover {
+  text-decoration: underline;
+}
+
 /* One group per agent: a row that expands, with the agent's conversations under
    it. The row toggles instead of navigating because conversations are a daily
    action and the board an occasional one, so the easy click goes to the frequent
@@ -1935,6 +1976,64 @@ button:disabled {
   gap: 8px;
 }
 
+/* ---- Fleet P5-5: the projects page ---- */
+
+.project-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--line, var(--surface-hover));
+  border-radius: 12px;
+}
+
+.project-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-card-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.project-name {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.project-id {
+  font-size: 12px;
+}
+
+.project-agents {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.project-agent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 4px;
+}
+
+.project-agent-name {
+  font-size: 14px;
+}
+
+.project-agent-cost {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 /* ---- Cluster topology (UI wrap-up C): three columns manager->machine->node plus SVG edge lines ---- */
 
 /* The three-view switcher (DAC v1.0.0): a segmented control speaking the same language as the ⋮ menu. */
@@ -3485,3 +3584,172 @@ details > summary {
 details.yaml-collapse summary {
   margin-top: 8px;
 }
+
+
+/* ---- Fleet R11: run transcript (audit view, not a chat) ---------------------------------- */
+/* Layout: the instruction sits on the right (what was asked), the agent column on the left (what
+   happened), tool traffic in between as a log. Neutral palette, hairlines, no bubbles or shadows --
+   this is something to scan, not a conversation to admire. */
+.transcript-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 10px;
+}
+.transcript-log {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  max-height: 74vh;
+  overflow-y: auto;
+  border: 1px solid var(--line, #e6e8ec);
+  border-radius: 8px;
+  background: var(--surface, #fff);
+  padding: 4px 0;
+}
+.transcript-block {
+  padding: 12px 16px;
+  border-top: 1px solid var(--line-soft, #f0f1f4);
+  background: transparent;
+}
+.transcript-block:first-child { border-top: 0; }
+
+/* The instruction: right-aligned card, text still left-aligned for reading. */
+.transcript-user {
+  margin-left: auto;
+  width: fit-content;
+  max-width: min(76%, 760px);
+  background: var(--surface-sunken, #f4f5f7);
+  border-left: 0;
+  border-right: 2px solid #3b82f6;
+  border-radius: 6px;
+  margin-top: 10px;
+  margin-bottom: 10px;
+  margin-right: 16px;
+}
+.transcript-user .transcript-role { text-align: right; }
+
+/* The agent column: left rail, readable measure. */
+.transcript-assistant {
+  border-left: 2px solid var(--line, #e6e8ec);
+  padding-left: 16px;
+  margin-left: 16px;
+}
+.transcript-live { border-left: 2px solid #f59e0b; padding-left: 16px; margin-left: 16px; }
+
+/* Tool traffic: a log line, not a message. */
+.transcript-tool, .transcript-result, .transcript-reasoning, .transcript-unknown {
+  background: var(--surface-sunken, #fafbfc);
+  border-left: 2px dashed var(--line, #e6e8ec);
+  margin: 0 16px;
+  padding: 8px 12px;
+  border-radius: 4px;
+}
+
+.transcript-role {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted, #9aa0ac);
+  margin-bottom: 6px;
+}
+.transcript-user .transcript-role { margin-bottom: 4px; }
+.transcript-role-inline {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  color: var(--muted, #9aa0ac);
+  margin-right: 6px;
+}
+.transcript-block summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--text-2, #5d6370);
+  list-style: none;
+}
+.transcript-block summary::-webkit-details-marker { display: none; }
+.transcript-block summary::before {
+  content: '›';
+  display: inline-block;
+  width: 12px;
+  color: var(--muted, #9aa0ac);
+  transition: transform .12s ease;
+}
+.transcript-block[open] summary::before { transform: rotate(90deg); }
+.transcript-block pre.mono {
+  margin: 8px 0 2px;
+  max-height: 30vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  background: #0f1115;
+  color: #d8dee9;
+  padding: 10px 12px;
+  border-radius: 5px;
+}
+
+/* Turn markers: a thin rule with a label, not a chip. */
+.transcript-marker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 16px;
+  font-size: 11px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--muted, #9aa0ac);
+}
+.transcript-marker::before, .transcript-marker::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line-soft, #f0f1f4);
+}
+
+/* Markdown inside the transcript: keep it dense and left-justified. */
+.transcript-text.md { max-width: 82ch; }
+.transcript-user .transcript-text.md { max-width: 100%; }
+.transcript-text.md > :first-child { margin-top: 0; }
+.transcript-text.md > :last-child { margin-bottom: 0; }
+.transcript-text.md p { margin: 6px 0; line-height: 1.68; }
+.transcript-text.md h1, .transcript-text.md h2, .transcript-text.md h3, .transcript-text.md h4 {
+  margin: 14px 0 6px;
+  line-height: 1.32;
+  font-weight: 650;
+  letter-spacing: -.01em;
+}
+.transcript-text.md h1 { font-size: 18px; }
+.transcript-text.md h2 { font-size: 16px; }
+.transcript-text.md h3 { font-size: 14.5px; }
+.transcript-text.md ul, .transcript-text.md ol { margin: 6px 0 6px 20px; }
+.transcript-text.md li { margin: 3px 0; }
+.transcript-text.md code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  background: #eef0f4;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+.transcript-text.md pre.md-code {
+  background: #0f1115;
+  color: #d8dee9;
+  padding: 10px 12px;
+  border-radius: 5px;
+  overflow-x: auto;
+  font-size: 12.5px;
+  line-height: 1.55;
+  margin: 8px 0;
+}
+.transcript-text.md blockquote {
+  border-left: 2px solid #c7d2fe;
+  margin: 8px 0;
+  padding: 2px 12px;
+  color: var(--text-2, #5d6370);
+}
+.transcript-text.md a { color: #2563eb; text-decoration: underline; text-underline-offset: 2px; }
+.transcript-text.md table { border-collapse: collapse; margin: 8px 0; font-size: 13px; }
+.transcript-text.md th, .transcript-text.md td { border: 1px solid var(--line, #e6e8ec); padding: 4px 8px; }

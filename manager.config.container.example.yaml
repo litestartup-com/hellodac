@@ -9,11 +9,19 @@
 # - config_version: the config structure version (P0, hive/plan-config-version-switch) --
 #   a new install generates the current version, upgrades migrate automatically at boot.
 
-config_version: 1
+config_version: 4
 
 listen:
   host: 0.0.0.0
   port: 8080
+
+# Fleet P2: the project registry (one program = one project). The compose-spine form has no
+# project yet, so it stays empty -- agents without a project_id are fleet-level.
+projects: {}
+
+# Fleet P5-2: the team template registry (custom templates; the built-in "three-piece" is always
+# available). Same shape as the host example: a map of id -> roles (brain / dev / reviewer counts).
+templates: {}
 
 endpoints:
   # The 0.1.2 switch to the main route, wiring checklist: the manager goes through the facade (an in-process front plus key

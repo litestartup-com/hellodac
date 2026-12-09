@@ -18,6 +18,8 @@ export interface EndpointStatus {
   /** Kept for API parity; the gateway driver was retired, so this is always 'apiproxy' now. */
   driver: 'apiproxy'
   reachable: boolean
+  /** P10: the node is deliberately asleep (idle worker, container kept). Not an error. */
+  asleep: boolean
   /** Legacy gateway-health fields: the facade probe reports no session count / key state, so these stay null. */
   sessions: number | null
   apiKeySet: boolean | null
@@ -48,6 +50,7 @@ export const probeEndpoint = async (
     url,
     driver: 'apiproxy',
     reachable: false,
+    asleep: false,
     sessions: null,
     apiKeySet: null,
     enabled: null,
@@ -98,10 +101,17 @@ const probeCached = async (
   config: AppConfig,
   upstreamClients: Map<string, SessionDriver>,
   endpointId: string,
+  supervisors: Map<string, import('../nodes/supervisor.js').NodeSupervisor> = new Map(),
 ): Promise<EndpointStatus> => {
   const hit = probeCache.get(endpointId)
   if (hit !== undefined && Date.now() - hit.at < PROBE_TTL_MS) return hit.result
-  const result = await probeEndpoint(config, upstreamClients, endpointId)
+  // P10: an intentionally sleeping node (idle worker) is not unreachable. Reporting it as "fetch
+  // failed" painted the sidebar red for a node that was doing exactly what it was told to do.
+  const state = supervisors.get(endpointId)?.current.state
+  const result =
+    state === 'asleep'
+      ? { ...(await probeEndpoint(config, upstreamClients, endpointId)), reachable: false, asleep: true, error: null }
+      : await probeEndpoint(config, upstreamClients, endpointId)
   probeCache.set(endpointId, { at: Date.now(), result })
   return result
 }
@@ -123,7 +133,7 @@ export const registerStatusRoutes = (
     // job, and a missing row reads as "forgotten", not "down".
     // Debt B4: the TTL cache -- reuse the previous probe inside the polling window instead of fanning out per request.
     const endpoints: EndpointStatus[] = await Promise.all(
-      Object.keys(config.endpoints).map((id) => probeCached(config, upstreamClients, id)),
+      Object.keys(config.endpoints).map((id) => probeCached(config, upstreamClients, id, supervisors)),
     )
 
     const agents = Object.values(config.agents).map((agent) => ({
@@ -132,12 +142,28 @@ export const registerStatusRoutes = (
       endpoint: agent.endpoint,
       workspacePath: agent.workspacePath,
       public: agent.public,
+      // Fleet P5-5: the sidebar groups the agent tree by project, so the project + team role a
+      // (spawned) agent belongs to must be visible here (null = fleet-level).
+      project: agent.projectId ?? null,
+      role: agent.role ?? null,
+    }))
+
+    // Fleet P5-5: the project registry, so the sidebar and the projects page draw the groups without a
+    // second request. `boardUrl` is nullable (no board link when the deployment has no board base).
+    const projects = Object.values(config.projects ?? {}).map((p) => ({
+      id: p.id,
+      name: p.name,
+      boardId: p.boardId,
+      boardUrl: p.boardUrl,
+      giteaOrg: p.giteaOrg,
+      programDir: p.programDir,
+      archived: p.archived,
     }))
 
     // Boot-time warnings were only ever written to the log, where nobody sees
     // them again. Things like "these agents share one DSH sandbox root" need to
     // be visible in the UI for as long as they remain true.
-    return reply.send({ endpoints, agents, warnings: config.warnings, managerVersion: MANAGER_VERSION })
+    return reply.send({ endpoints, agents, projects, warnings: config.warnings, managerVersion: MANAGER_VERSION })
   })
 
   /**
@@ -157,7 +183,7 @@ export const registerStatusRoutes = (
     const agent = config.agents[request.params.id]
     if (agent === undefined) return reply.code(404).send({ error: 'unknown_agent' })
 
-    const health = await probeCached(config, upstreamClients, agent.endpoint)
+    const health = await probeCached(config, upstreamClients, agent.endpoint, supervisors)
 
     // Container form: the node's image tag (the image tag is the DSH version) -- the detail panel shows it first.
     const image = await supervisors.get(agent.endpoint)?.containerImage() ?? null

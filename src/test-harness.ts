@@ -61,6 +61,8 @@ export const agentWith = (over: {
   public?: boolean
   preset?: string | null
   sandboxMode?: ResolvedAgent['sandboxMode']
+  projectId?: string | null
+  role?: ResolvedAgent['role']
 }): ResolvedAgent => ({
   id: over.id,
   name: over.name,
@@ -72,6 +74,8 @@ export const agentWith = (over: {
   provider: null,
   model: null,
   sandboxMode: over.sandboxMode ?? null,
+  projectId: over.projectId ?? null,
+  role: over.role ?? null,
   validate: null,
 })
 
@@ -79,7 +83,7 @@ export const agentWith = (over: {
  * A multi-agent test DB (usage/status use the personal + company rows).
  * Only the given rows are written (no default personal); workspacePath defaults to the DB directory, endpoint to 'A'.
  */
-export const makeDbWithAgents = (agents: Array<{ id: string; name?: string; workspacePath?: string; endpoint?: string }>): Db => {
+export const makeDbWithAgents = (agents: Array<{ id: string; name?: string; workspacePath?: string; endpoint?: string; projectId?: string | null }>): Db => {
   const { db, dir } = openTestDb()
   for (const agent of agents) {
     db.insert(schema.agent)
@@ -91,6 +95,7 @@ export const makeDbWithAgents = (agents: Array<{ id: string; name?: string; work
         preset: null,
         gitRemote: null,
         public: 0,
+        projectId: agent.projectId ?? null,
         createdAt: 0,
       })
       .run()

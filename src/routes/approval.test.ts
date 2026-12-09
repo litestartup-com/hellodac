@@ -109,3 +109,27 @@ test('the web door refuses an invalid outcome, an unknown id and a prompt withou
   const nosession = await app.inject({ method: 'POST', url: '/api/approvals/d-nosession', payload: { outcome: 'allowed-once' } })
   assert.equal(nosession.statusCode, 409)
 })
+
+test('Fleet P5-7: the queue lists rows with project_id, and ?project= scopes to one project', async () => {
+  const { app, db } = boot()
+  db.insert(schema.approvalQueue).values({
+    id: 'd-pa', runId: 'run-approval-1', agentId: 'personal', approvalId: 'a-1',
+    toolName: 'bash', reason: null, state: 'pending', outcome: null,
+    createdAt: Date.now(), resolvedAt: null, projectId: 'pa',
+  }).run()
+  db.insert(schema.approvalQueue).values({
+    id: 'd-pb', runId: 'run-approval-1', agentId: 'personal', approvalId: 'a-2',
+    toolName: 'bash', reason: null, state: 'pending', outcome: null,
+    createdAt: Date.now(), resolvedAt: null, projectId: 'pb',
+  }).run()
+
+  const all = await app.inject({ method: 'GET', url: '/api/approvals' })
+  const allIds = (all.json().approvals as Array<{ id: string; projectId: string | null }>)
+  assert.equal(allIds.length, 2, 'without a project filter the fleet-wide queue is listed')
+  assert.equal(allIds.find((r) => r.id === 'd-pa')?.projectId, 'pa', 'rows carry their project_id')
+
+  const scoped = await app.inject({ method: 'GET', url: '/api/approvals?project=pa' })
+  const paIds = (scoped.json().approvals as Array<{ id: string }>)
+  assert.equal(paIds.length, 1)
+  assert.equal(paIds[0]?.id, 'd-pa', 'only the matching project\'s prompts are returned')
+})

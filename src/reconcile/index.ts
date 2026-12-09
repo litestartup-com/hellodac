@@ -34,7 +34,7 @@ export interface MirrorResult {
 /** The minimum fact surface of one mirrored row (provision's DB-first step has only these fields). */
 export type AgentRowFace = Pick<
   import('../config.js').ResolvedAgent,
-  'id' | 'name' | 'workspacePath' | 'endpoint' | 'preset' | 'gitRemote' | 'public'
+  'id' | 'name' | 'workspacePath' | 'endpoint' | 'preset' | 'gitRemote' | 'public' | 'projectId' | 'role'
 >
 
 /**
@@ -51,6 +51,10 @@ export const mirrorAgentRow = (db: Db, agent: AgentRowFace): 'inserted' | 'updat
     preset: agent.preset,
     gitRemote: agent.gitRemote,
     public: agent.public ? 1 : 0,
+    // Fleet P2: null = fleet-level (no project). Always written so a removed project_id is also removed.
+    projectId: agent.projectId ?? null,
+    // Fleet P5-4: null = fleet-level (no team role). Always written so a removed role is also removed.
+    role: agent.role ?? null,
     createdAt: Date.now(),
   }
   if (rows.length === 0) {
@@ -60,6 +64,82 @@ export const mirrorAgentRow = (db: Db, agent: AgentRowFace): 'inserted' | 'updat
   const { createdAt: _ignored, ...rest } = values
   db.update(schema.agent).set(rest).where(eq(schema.agent.id, agent.id)).run()
   return 'updated'
+}
+
+/**
+ * Fleet P2: mirror the `projects:` config section into the `project` table (insert/update by id,
+ * and delete rows whose config is gone) -- the same source-of-truth pattern as mirrorAgents.
+ */
+export const mirrorProjects = (db: Db, config: AppConfig, removeStale = true): MirrorResult => {
+  const known = new Set(Object.keys(config.projects ?? {}))
+  let inserted = 0
+  let updated = 0
+  for (const project of Object.values(config.projects ?? {})) {
+    const rows = db.select({ id: schema.project.id }).from(schema.project).where(eq(schema.project.id, project.id)).all()
+    const values = {
+      id: project.id,
+      name: project.name,
+      boardId: project.boardId,
+      giteaOrg: project.giteaOrg,
+      programDir: project.programDir,
+      archived: project.archived ? 1 : 0,
+    }
+    if (rows.length === 0) {
+      db.insert(schema.project).values(values).run()
+      inserted += 1
+    } else {
+      db.update(schema.project).set(values).where(eq(schema.project.id, project.id)).run()
+      updated += 1
+    }
+  }
+  let deleted = 0
+  if (removeStale) {
+    const all = db.select({ id: schema.project.id }).from(schema.project).all()
+    for (const row of all) {
+      if (!known.has(row.id)) {
+        db.delete(schema.project).where(eq(schema.project.id, row.id)).run()
+        deleted += 1
+      }
+    }
+  }
+  return { inserted, updated, deleted }
+}
+
+/**
+ * Fleet P5-2: mirror the `templates:` config section (built-ins + custom) into the `team_template`
+ * table -- the same source-of-truth pattern as mirrorProjects. Roles is stored as a JSON map so the
+ * spawn step (P5-4) and the UI can read it back without re-parsing config.
+ */
+export const mirrorTeamTemplates = (db: Db, config: AppConfig, removeStale = true): MirrorResult => {
+  const known = new Set(Object.keys(config.templates ?? {}))
+  let inserted = 0
+  let updated = 0
+  for (const template of Object.values(config.templates ?? {})) {
+    const rows = db
+      .select({ id: schema.teamTemplate.id })
+      .from(schema.teamTemplate)
+      .where(eq(schema.teamTemplate.id, template.id))
+      .all()
+    const values = { id: template.id, roles: JSON.stringify(template.roles) }
+    if (rows.length === 0) {
+      db.insert(schema.teamTemplate).values(values).run()
+      inserted += 1
+    } else {
+      db.update(schema.teamTemplate).set(values).where(eq(schema.teamTemplate.id, template.id)).run()
+      updated += 1
+    }
+  }
+  let deleted = 0
+  if (removeStale) {
+    const all = db.select({ id: schema.teamTemplate.id }).from(schema.teamTemplate).all()
+    for (const row of all) {
+      if (!known.has(row.id)) {
+        db.delete(schema.teamTemplate).where(eq(schema.teamTemplate.id, row.id)).run()
+        deleted += 1
+      }
+    }
+  }
+  return { inserted, updated, deleted }
 }
 
 /** Delete one agent row (shared by provision rollback and convergence deletes). */
@@ -190,7 +270,10 @@ export const convergeNodes = async (
       }
       try {
         const managed = await docker.listManaged()
-        const existing = managed.find((c) => c.labels[NODE_LABEL] === id && c.state === 'running')
+        // Prefer a running container; a stopped one is a sleeping node (idle reaper), not a missing
+        // node -- adopting it keeps it asleep instead of recreating and waking it on every boot.
+        const own = managed.filter((c) => c.labels[NODE_LABEL] === id)
+        const existing = own.find((c) => c.state === 'running') ?? own[0]
         if (existing !== undefined) {
           const facts = await docker.runtimeFacts(existing.id)
           const expectedImageId = spec.docker === null ? null : await docker.imageIdOf(spec.docker.image)
@@ -243,6 +326,16 @@ export const reconcileAll = async (
   const mirror = mirrorAgents(db, config, opts.removeStaleAgents !== false)
   if (mirror.inserted + mirror.updated + mirror.deleted > 0) {
     log(`registry mirror: +${mirror.inserted} ~${mirror.updated} -${mirror.deleted}`)
+  }
+  // Fleet P2: the project registry mirrors next to the agents (same source-of-truth pattern).
+  const projects = mirrorProjects(db, config, opts.removeStaleAgents !== false)
+  if (projects.inserted + projects.updated + projects.deleted > 0) {
+    log(`project mirror: +${projects.inserted} ~${projects.updated} -${projects.deleted}`)
+  }
+  // Fleet P5-2: the team template registry mirrors alongside the projects.
+  const templates = mirrorTeamTemplates(db, config, opts.removeStaleAgents !== false)
+  if (templates.inserted + templates.updated + templates.deleted > 0) {
+    log(`team-template mirror: +${templates.inserted} ~${templates.updated} -${templates.deleted}`)
   }
   if (opts.runHygiene === true) {
     const stale = convergeRuns(db)

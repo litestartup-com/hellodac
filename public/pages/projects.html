@@ -1,0 +1,115 @@
+<div class="wrap">
+  <!-- ── List view ─────────────────────────────────────────────────────────── -->
+  <div class="page-head">
+    <h1 class="grow">{{t:projects.title}}</h1>
+    <button id="new-project" class="btn btn-sm" type="button">
+      <svg width="14" height="14"><use href="#i-add" /></svg>
+      {{t:projects.new}}
+    </button>
+    <span id="projects-refresh" class="muted small"></span>
+  </div>
+
+  <div id="banners" role="alert"></div>
+
+  <section class="section">
+    <div class="section-head">
+      <h2>{{t:projects.all}}</h2>
+      <span id="projects-count" class="muted small"></span>
+    </div>
+    <div class="card">
+      <div id="projects-list" class="nodes-list"><p class="muted small">{{t:common.loading}}</p></div>
+    </div>
+  </section>
+</div>
+
+<!-- ── Drawer: create a project + its team ─────────────────────────────────── -->
+<div id="project-editor" class="panel" hidden>
+  <div class="panel-backdrop" data-close="1"></div>
+  <aside class="panel-body panel-wide" role="dialog" aria-modal="true" aria-labelledby="project-editor-title">
+    <header class="panel-head">
+      <h2 id="project-editor-title">{{t:projects.form.title}}</h2>
+      <button class="icon-btn" type="button" data-close="1" aria-label="{{t:common.close}}">
+        <svg width="16" height="16" aria-hidden="true"><use href="#i-close" /></svg>
+      </button>
+    </header>
+    <div class="panel-content">
+      <form id="project-form" novalidate>
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">{{t:projects.form.name}}</span>
+            <input id="f-project-name" class="text-input" maxlength="80" placeholder="Demo" required />
+            <span class="field-hint muted small">{{t:projects.form.nameHint}}</span>
+          </label>
+          <label class="field">
+            <span class="field-label">{{t:projects.form.nickname}}</span>
+            <input id="f-project-nick" class="text-input mono" maxlength="40" placeholder="demo" required />
+            <span class="field-hint muted small">{{t:projects.form.nicknameHint}}</span>
+          </label>
+        </div>
+        <label class="field">
+          <span class="field-label">{{t:projects.form.workers}}</span>
+          <input id="f-project-workers" class="text-input mono" type="number" min="0" max="20" value="1" />
+          <span class="field-hint muted small">{{t:projects.form.workersHint}}</span>
+        </label>
+
+        <details class="node-advanced">
+          <summary>{{t:projects.form.advanced}}</summary>
+          <div class="node-advanced-body">
+            <label class="field">
+              <span class="field-label">{{t:projects.form.boardUrl}}</span>
+              <input id="f-project-board-url" class="text-input mono" maxlength="200" placeholder="https://board.example.local:8443" />
+              <span class="field-hint muted small">{{t:projects.form.boardUrlHint}}</span>
+            </label>
+            <div class="field-row">
+              <label class="field">
+                <span class="field-label">{{t:projects.form.giteaOrg}}</span>
+                <input id="f-project-org" class="text-input mono" maxlength="80" />
+                <span class="field-hint muted small">{{t:projects.form.giteaOrgHint}}</span>
+              </label>
+              <label class="field">
+                <span class="field-label">{{t:projects.form.programDir}}</span>
+                <input id="f-project-dir" class="text-input mono" maxlength="200" />
+                <span class="field-hint muted small">{{t:projects.form.programDirHint}}</span>
+              </label>
+            </div>
+          </div>
+        </details>
+
+        <div id="f-project-warn"></div>
+        <div class="form-actions">
+          <span class="muted small">{{t:projects.form.note}}</span>
+          <button type="button" id="f-project-cancel" class="btn-quiet btn-sm">{{t:common.cancel}}</button>
+          <button type="submit" id="f-project-save" class="btn btn-sm">{{t:common.create}}</button>
+        </div>
+      </form>
+    </div>
+  </aside>
+</div>
+
+<!-- ── Drawer: add worker nodes to a project ───────────────────────────────── -->
+<div id="project-add-node" class="panel" hidden>
+  <div class="panel-backdrop" data-close="1"></div>
+  <aside class="panel-body" role="dialog" aria-modal="true" aria-labelledby="project-add-node-title">
+    <header class="panel-head">
+      <h2 id="project-add-node-title">{{t:projects.addNode}}</h2>
+      <button class="icon-btn" type="button" data-close="1" aria-label="{{t:common.close}}">
+        <svg width="16" height="16" aria-hidden="true"><use href="#i-close" /></svg>
+      </button>
+    </header>
+    <div class="panel-content">
+      <form id="add-node-form" novalidate>
+        <p class="muted small" id="add-node-project-name"></p>
+        <label class="field">
+          <span class="field-label">{{t:projects.addNodeForm.workers}}</span>
+          <input id="f-add-workers" class="text-input mono" type="number" min="1" max="20" value="1" />
+          <span class="field-hint muted small">{{t:projects.addNodeForm.workersHint}}</span>
+        </label>
+        <div id="f-add-warn"></div>
+        <div class="form-actions">
+          <button type="button" id="f-add-cancel" class="btn-quiet btn-sm">{{t:common.cancel}}</button>
+          <button type="submit" id="f-add-save" class="btn btn-sm">{{t:projects.addNodeForm.spawn}}</button>
+        </div>
+      </form>
+    </div>
+  </aside>
+</div>

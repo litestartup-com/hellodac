@@ -25,7 +25,7 @@ const fileFor = (extra: Record<string, unknown> = {}): string => {
     stringify({
       // The version stamp matters: an unstamped file goes through the config migration on load, which
       // rewrites the file and drops comments -- the very thing the comment test below guards against.
-      config_version: 1,
+      config_version: 4,
       listen: { host: '127.0.0.1', port: 8080 },
       endpoints: {
         'svc-1': {

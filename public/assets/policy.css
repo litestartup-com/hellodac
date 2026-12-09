@@ -1,0 +1,203 @@
+/* 调度策略页 —— 与项目页同一视觉语言：卡片、字段行、状态用文字而非颜色。 */
+
+.policy-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(120px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.policy-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, var(--surface-hover));
+  border-radius: 10px;
+  background: var(--surface, transparent);
+}
+
+.policy-stat-value {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.policy-projects {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.policy-card {
+  border: 1px solid var(--line, var(--surface-hover));
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.policy-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line, var(--surface-hover));
+}
+
+.policy-card-title {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.policy-role + .policy-role {
+  border-top: 1px solid var(--line, var(--surface-hover));
+}
+
+.policy-role {
+  padding: 12px 14px;
+}
+
+.policy-role-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.policy-role-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.policy-role-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.policy-role-status .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted, #9aa3af);
+}
+
+.policy-role-status.in .dot { background: var(--ok, #22a06b); }
+
+.policy-role-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.policy-fields-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.policy-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.policy-field .text-input {
+  width: 88px;
+  padding: 5px 8px;
+}
+
+/* 开关：拨片，纯 CSS，语义在 label 文案上 */
+.switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  flex: none;
+}
+
+.switch input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.switch .track {
+  display: block;
+  width: 36px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--surface-hover, #e5e7eb);
+  border: 1px solid var(--line, #d1d5db);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.switch .thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+  transition: transform 0.15s ease;
+}
+
+.switch input:checked + .track {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.switch input:checked + .track + .thumb {
+  transform: translateX(16px);
+}
+
+.switch input:focus-visible + .track {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 时间段：行内编辑组，一眼可读 */
+.window-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.window-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--line, var(--surface-hover));
+  border-radius: 8px;
+  background: var(--surface, transparent);
+}
+
+.window-chip .time24 {
+  border: 0;
+  background: transparent;
+  font: 12px/1.5 var(--font);
+  color: var(--ink, inherit);
+  padding: 0;
+  width: 56px;
+}
+
+.window-badge {
+  color: var(--ok);
+  font-size: 11px;
+  white-space: nowrap;
+}
+

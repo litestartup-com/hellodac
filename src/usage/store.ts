@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, lt, sql, type SQL } from 'drizzle-orm'
+import { and, desc, eq, gte, isNull, lt, sql, type SQL } from 'drizzle-orm'
 import { schema, type Db } from '../db/index.js'
 
 /**
@@ -178,16 +178,34 @@ export const monthByDay = (db: Db, month: string): DailySpend[] => {
  * spending happily through the exact situation where it cannot see the bill --
  * so the caller is told, and refuses to run rather than guessing.
  */
-export const daySpend = (db: Db, day: string): { costMicroUsd: number; unpriced: number } => {
+export const daySpend = (db: Db, day: string, projectId?: string | null): { costMicroUsd: number; unpriced: number } => {
   const range = dayRangeMs(day)
-  const rows = db
-    .select({
-      costMicroUsd: sql<number>`COALESCE(SUM(${schema.usageRecord.cost}), 0)`.as('costMicroUsd'),
-      unpriced: sql<number>`SUM(CASE WHEN ${schema.usageRecord.cost} IS NULL THEN 1 ELSE 0 END)`.as('unpriced'),
-    })
-    .from(schema.usageRecord)
-    .where(and(gte(schema.usageRecord.at, range.start), lt(schema.usageRecord.at, range.end)))
-    .all()
+  const selection = {
+    costMicroUsd: sql<number>`COALESCE(SUM(${schema.usageRecord.cost}), 0)`.as('costMicroUsd'),
+    unpriced: sql<number>`SUM(CASE WHEN ${schema.usageRecord.cost} IS NULL THEN 1 ELSE 0 END)`.as('unpriced'),
+  }
+  // Fleet P5-7: when a project is named, the spend is scoped to that project's agents (a join through
+  // run -> agent.project_id). projectId === null = fleet-level agents only; undefined = the whole fleet.
+  const rows =
+    projectId === undefined
+      ? db
+          .select(selection)
+          .from(schema.usageRecord)
+          .where(and(gte(schema.usageRecord.at, range.start), lt(schema.usageRecord.at, range.end)))
+          .all()
+      : db
+          .select(selection)
+          .from(schema.usageRecord)
+          .innerJoin(schema.run, eq(schema.run.id, schema.usageRecord.runId))
+          .innerJoin(schema.agent, eq(schema.agent.id, schema.run.agentId))
+          .where(
+            and(
+              gte(schema.usageRecord.at, range.start),
+              lt(schema.usageRecord.at, range.end),
+              projectId === null ? isNull(schema.agent.projectId) : eq(schema.agent.projectId, projectId),
+            ),
+          )
+          .all()
   return { costMicroUsd: rows[0]?.costMicroUsd ?? 0, unpriced: rows[0]?.unpriced ?? 0 }
 }
 

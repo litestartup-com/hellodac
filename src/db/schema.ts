@@ -1,4 +1,5 @@
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { sql } from 'drizzle-orm'
 
 /**
  * Eight tables, none of which holds business data.
@@ -40,7 +41,45 @@ export const agent = sqliteTable('agent', {
   gitRemote: text('git_remote'),
   /** 1 = callable through the outward task API. Forces a dedicated DSH process. */
   public: integer('public').notNull().default(0),
+  /**
+   * Fleet P2: the project (program) this agent belongs to; NULL = fleet-level (no project).
+   * Mirrored from `agents.<id>.project_id` in the config (the single source of truth).
+   */
+  projectId: text('project_id'),
+  /**
+   * Fleet P5-4: the team role this agent plays in its project (brain/dev/reviewer); NULL = fleet-
+   * level. Mirrored from `agents.<id>.role` in the config (the single source of truth).
+   */
+  role: text('role'),
   createdAt: integer('created_at').notNull(),
+})
+
+/**
+ * Fleet P2: a project = one program (项目群). One board, one Gitea organisation and one directory
+ * on disk share a single id (GLOSSARY §1, the 1:1:1:1 rule). `board_id` is the kanban board id,
+ * `gitea_org` the Gitea organisation and `program_dir` the program directory on the host.
+ */
+export const project = sqliteTable('project', {
+  /** The project id (also the board id). */
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  boardId: text('board_id').notNull(),
+  giteaOrg: text('gitea_org').notNull(),
+  programDir: text('program_dir').notNull(),
+  /** 1 = archived (kept for history, no new work). */
+  archived: integer('archived').notNull().default(0),
+})
+
+/**
+ * Fleet P5-2: a team template = how many agents of each role a project team needs. Mirrored from the
+ * `templates:` config section (the single source of truth), exactly like `project` mirrors
+ * `projects:`. `roles` is a JSON map role -> count; the built-in "three-piece" is included because
+ * loadConfig always resolves it.
+ */
+export const teamTemplate = sqliteTable('team_template', {
+  id: text('id').primaryKey(),
+  /** JSON map role -> count (e.g. `{"brain":1,"dev":1,"reviewer":1}`). */
+  roles: text('roles').notNull(),
 })
 
 // Debt D1: the api_key table (northbound API key quotas) had no writer and no reader anywhere -- dead
@@ -49,6 +88,9 @@ export const agent = sqliteTable('agent', {
 export const cron = sqliteTable('cron', {
   id: text('id').primaryKey(),
   agentId: text('agent_id').notNull(),
+  /** Fleet R3: when set, the scheduler resolves the agent from this role at fire time. */
+  targetRole: text('target_role'),
+  targetProject: text('target_project'),
   name: text('name').notNull(),
   schedule: text('schedule').notNull(),
   timezone: text('timezone').notNull().default('Asia/Shanghai'),
@@ -142,6 +184,41 @@ export const apiKey = sqliteTable('api_key', {
   createdAt: integer('created_at').notNull(),
 })
 
+export const notificationOutbox = sqliteTable('notification_outbox', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  project: text('project').notNull(),
+  cardId: text('card_id').notNull(),
+  kind: text('kind').notNull(),
+  message: text('message').notNull(),
+  createdAt: integer('created_at').notNull(),
+  sentAt: integer('sent_at'),
+})
+
+export const pulseEvent = sqliteTable('pulse_event', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  project: text('project').notNull(),
+  boardId: text('board_id').notNull(),
+  kind: text('kind').notNull(),
+  ref: text('ref').notNull().default(''),
+  opSeq: integer('op_seq').notNull().default(0),
+  createdAt: integer('created_at').notNull(),
+  consumedAt: integer('consumed_at'),
+})
+
+export const cardAttempt = sqliteTable('card_attempt', {
+  cardId: text('card_id').notNull(),
+  agentId: text('agent_id').notNull(),
+  attempts: integer('attempts').notNull().default(0),
+  lastOutcome: text('last_outcome'),
+  backoffUntil: integer('backoff_until').notNull().default(0),
+  updatedAt: integer('updated_at').notNull(),
+})
+
+export const pulseState = sqliteTable('pulse_state', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+})
+
 export const run = sqliteTable('run', {
   id: text('id').primaryKey(),
   agentId: text('agent_id').notNull(),
@@ -167,6 +244,10 @@ export const run = sqliteTable('run', {
   dshSessionId: text('dsh_session_id'),
   /** 'cron' | 'manual' | 'api' | 'capture' | 'brain' */
   trigger: text('trigger').notNull(),
+  /** Fleet R11-C: the board card this run works on (null for chats and ad-hoc runs). */
+  cardId: text('card_id'),
+  /** Fleet R11-C: when set, this run continued the session of that run (same card, same agent). */
+  reuseOf: text('reuse_of'),
   idempotencyKey: text('idempotency_key'),
   /** 'pending' | 'running' | 'done' | 'failed' | 'missed' */
   state: text('state').notNull(),
@@ -224,6 +305,12 @@ export const approvalQueue = sqliteTable('approval_queue', {
   outcome: text('outcome'),
   createdAt: integer('created_at').notNull(),
   resolvedAt: integer('resolved_at'),
+  /**
+   * Fleet P5-7: the project this approval belongs to; NULL = fleet-level. Mirrored from the agent's
+   * `project_id` at record time so a project's queue can be partitioned (a project reviewer sees only
+   * its own pending prompts).
+   */
+  projectId: text('project_id'),
 })
 
 /**
@@ -305,3 +392,68 @@ export const agentMetric = sqliteTable('agent_metric', {
   uptime: integer('uptime'),
   platform: text('platform'),
 })
+
+/**
+ * Fleet R4: one row per accepted hook delivery. The composite key is the idempotency gate: the git
+ * host retries a delivery until it sees 2xx, so the second insert must lose instead of running twice.
+ */
+export const hookDelivery = sqliteTable(
+  'hook_delivery',
+  {
+    hookId: text('hook_id').notNull(),
+    delivery: text('delivery').notNull(),
+    receivedAt: integer('received_at').notNull().default(0),
+  },
+  (table) => ({ pk: primaryKey({ columns: [table.hookId, table.delivery] }) }),
+)
+
+
+// ---------------------------------------------------------------------------
+// P10 v3 event-driven scheduling (PLAN-20261123-02): decision queue + deadline ledger.
+// Manager-side bookkeeping only ("草稿纸"): always rebuildable from the board, never a second truth.
+// ---------------------------------------------------------------------------
+
+export const decisionQueue = sqliteTable('decision_queue', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  project: text('project').notNull(),
+  boardId: text('board_id').notNull(),
+  cardId: text('card_id').notNull().default(''),
+  kind: text('kind').notNull(), // todo.new | testing.new | verdict | doing.return | blocked | sla:*
+  priority: integer('priority').notNull().default(0), // 0 new work, 1 escalation/sla, 2 notify
+  source: text('source').notNull().default('board'), // board | sla | reconcile
+  opSeq: integer('op_seq'), // board op seq; unique per board (idempotency)
+  fingerprint: text('fingerprint'),
+  attempts: integer('attempts').notNull().default(0),
+  nextEligibleAt: integer('next_eligible_at').notNull(),
+  status: text('status').notNull().default('pending'), // pending | consumed | dropped
+  reason: text('reason'),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+}, (t) => [
+  uniqueIndex('decision_queue_op').on(t.boardId, t.opSeq).where(sql`${t.opSeq} IS NOT NULL`),
+  index('decision_queue_eligible').on(t.status, t.nextEligibleAt, t.priority),
+])
+
+export const policyChange = sqliteTable('policy_change', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  at: integer('at').notNull(),
+  actor: text('actor').notNull().default('ui'),
+  path: text('path').notNull(),
+  before: text('before'),
+  after: text('after'),
+})
+
+export const deadline = sqliteTable('deadline', {
+  project: text('project').notNull(),
+  boardId: text('board_id').notNull(),
+  cardId: text('card_id').notNull(),
+  kind: text('kind').notNull(), // todo-unclaimed | testing-no-verdict | doing-stale
+  level: integer('level').notNull().default(1),
+  dueAt: integer('due_at').notNull(),
+  fingerprint: text('fingerprint').notNull(),
+  createdAt: integer('created_at').notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.boardId, t.cardId, t.kind] }),
+  index('deadline_due').on(t.dueAt),
+])
+

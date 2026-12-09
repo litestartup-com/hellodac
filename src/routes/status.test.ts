@@ -181,3 +181,39 @@ test('Fleet M1 pilot regression: the compatibility signal goes through the matri
   assert.equal(body.endpoints[0]!.dshCompatible, true, '0.1.5-rc.2 is in a verified row of the matrix, so compatibility must be true')
   await app.close()
 })
+
+test('status lists the project registry and each agent carries its project + team role (Fleet P5-5 sidebar grouping)', async () => {
+  _clearProbeCache()
+  const workspace = tempDir('route-status-proj-ws')
+  const db = makeDbWithAgents([{ id: 'demo-dev-1', workspacePath: workspace }])
+  const config: AppConfig = {
+    listen: { host: '127.0.0.1', port: 0 },
+    endpoints: { A: { id: 'A', url: 'http://127.0.0.1:1', driver: 'apiproxy', prefix: '/api', key: 'k', sandboxBase: null, sandboxKey: '', spawn: null, access: null } },
+    agents: {
+      'demo-dev-1': { ...agentFor('demo-dev-1', 'Demo dev 1', workspace, false), projectId: 'demo', role: 'dev' },
+    },
+    projects: {
+      demo: { id: 'demo', name: 'Demo program', boardId: 'demo', boardUrl: 'https://board.example.local:8443', giteaOrg: 'dev', programDir: '/srv/fleet/programs/demo', archived: false, brainDailyBudgetMicroUsd: null, runnerDailyBudgetMicroUsd: null },
+    },
+    runner: { timeoutMs: 10_000, silenceMs: 0, maxConsecutiveFailures: 3, dailyBudgetMicroUsd: null },
+    databasePath: ':memory:',
+    pricing: DEFAULT_PRICING,
+    sessionSecret: 'x'.repeat(32),
+    initialUser: { username: 'admin', password: null },
+    warnings: [],
+  }
+  const app = Fastify()
+  const upstreamClients = new Map([['A', new FakeSessionDriver('A', { frames: [], probeVersion: null })]])
+  registerStatusRoutes(app, config, db, async () => undefined, upstreamClients)
+
+  const response = await app.inject({ method: 'GET', url: '/api/status' })
+  assert.equal(response.statusCode, 200)
+  const body = response.json()
+  assert.deepEqual(body.projects, [
+    { id: 'demo', name: 'Demo program', boardId: 'demo', boardUrl: 'https://board.example.local:8443', giteaOrg: 'dev', programDir: '/srv/fleet/programs/demo', archived: false },
+  ])
+  const agent = body.agents.find((a: { id: string }) => a.id === 'demo-dev-1')
+  assert.equal(agent.project, 'demo')
+  assert.equal(agent.role, 'dev')
+  await app.close()
+})

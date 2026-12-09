@@ -43,10 +43,16 @@ export const runRow = (r) => {
       ? `<span class="pill-mini warn" title="${esc(r.conflict)}">${esc(t('runs.conflict'))}</span>`
       : ''
   const whenText = r.state === 'running' ? esc(t('runs.running')) : esc(ago(r.startedAt))
-  const link =
+  const chatLink =
     r.sourceChatId !== null && r.sourceChatId !== undefined
       ? `<a class="node-link" href="/chat/${encodeURIComponent(r.sourceChatId)}" title="${esc(t('runs.sessionTitle'))}">${esc(t('runs.session'))}</a>`
       : ''
+  // Fleet R11: background runs carry a node session but no chat, so they get their own read-only view.
+  const transcriptLink =
+    r.hasTranscript === true
+      ? `<a class="node-link" href="/run/${encodeURIComponent(r.id)}" title="${esc(t('runs.transcript.title'))}">${esc(t('runs.transcript'))}</a>`
+      : ''
+  const link = [chatLink, transcriptLink].filter((part) => part !== '').join(' ')
   return `<div class="node-row">
     <div class="node-main">
       <div class="node-title">

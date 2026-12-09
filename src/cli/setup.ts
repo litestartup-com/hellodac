@@ -304,6 +304,10 @@ export const buildManagerConfig = (options: {
     // an empty service list = a fresh install exposes nothing (to expose anything, issue a key first, then define services).
     public_api: { enabled: true, host: '127.0.0.1', port: 8081 },
     services: [],
+    // Fleet P2: a fresh install has no project yet (an agent without project_id is fleet-level).
+    projects: {},
+    // Fleet P5-2: a fresh install has no custom team templates (the built-in "three-piece" is always available).
+    templates: {},
     pricing: {
       // Debt E7: explicitly aligned with pricingSchema's defaults (the generated file carries them; no reliance on downstream defaults)
       weekends_off_peak: true,

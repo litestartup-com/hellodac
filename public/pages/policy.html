@@ -1,0 +1,47 @@
+<div class="wrap">
+  <div class="page-head">
+    <h1 class="grow">{{t:policy.title}}</h1>
+    <button type="button" id="policy-save" class="btn btn-primary btn-sm">{{t:policy.save}}</button>
+    <span id="policy-save-msg" class="muted small"></span>
+  </div>
+
+  <div id="banners" role="alert"></div>
+
+  <section class="section">
+    <div class="section-head">
+      <h2>{{t:policy.global}}</h2>
+      <span id="policy-mode" class="muted small"></span>
+    </div>
+    <div class="card">
+      <div class="policy-stats">
+        <div class="policy-stat">
+          <span class="policy-stat-value" id="policy-global-daily">—</span>
+          <span class="muted small">{{t:policy.globalDaily}}</span>
+        </div>
+        <div class="policy-stat">
+          <span class="policy-stat-value" id="policy-project-daily">—</span>
+          <span class="muted small">{{t:policy.projectDaily}}</span>
+        </div>
+        <div class="policy-stat">
+          <span class="policy-stat-value" id="policy-hourly">—</span>
+          <span class="muted small">{{t:policy.hourly}}</span>
+        </div>
+      </div>
+      <p class="muted small" id="policy-now"></p>
+      <p class="muted small">{{t:policy.budgetsHint}}</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head">
+      <h2>{{t:policy.projects}}</h2>
+      <span class="muted small">{{t:policy.projectsHint}}</span>
+    </div>
+    <div id="policy-projects" class="policy-projects"><p class="muted small">{{t:common.loading}}</p></div>
+  </section>
+
+  <section class="section" id="policy-history" hidden>
+    <div class="section-head"><h2>{{t:policy.history}}</h2></div>
+    <div id="policy-history-list" class="card list"></div>
+  </section>
+</div>

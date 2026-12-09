@@ -30,7 +30,7 @@ import type { DockerRunner } from './docker-runner.js'
 import { profileFiles, profileSeed } from '../host-node/profile.js'
 import { GATEWAY_REF, defaultDshVersion, resolvePair } from '../dsh-matrix.js'
 
-export type NodeState = 'cold' | 'starting' | 'live' | 'restarting' | 'offline'
+export type NodeState = 'cold' | 'starting' | 'live' | 'restarting' | 'offline' | 'asleep'
 
 export interface NodeProbeResult {
   ok: boolean
@@ -156,6 +156,96 @@ export class NodeSupervisor {
     if (this.child !== null || this.restartTimer !== null || this.status.state === 'starting') return
     this.manualStop = false
     this.spawnOnce(spec)
+  }
+
+  /**
+   * P10 reconcile: the manager's memory of a container can outlive the container itself (an external
+   * removal, a failed recreate). Inspecting before believing `live` is what stops a dead node from
+   * eating dispatches with `fetch failed`.
+   */
+  async reconcile(): Promise<boolean> {
+    const runner = this.deps.docker
+    if (this.containerId === null || runner === undefined) return false
+    const cid = this.containerId
+    const exists = await runner.exists(cid).catch(() => false)
+    if (exists) return true
+    this.containerId = null
+    this.status = { ...this.status, state: 'cold', pid: null, lastError: 'container disappeared (reconciled)', stateSince: Date.now() }
+    this.deps.log?.(`node ${this.id}: container ${cid} is gone -- marked cold`)
+    return false
+  }
+
+  /**
+   * P10: put a node to sleep. Docker mode stops the container but keeps it, so the next wake is a
+   * `start()` (1-2s) rather than a recreate (7-12s); the 24h cleanup removes it. Other runners fall
+   * back to a normal stop.
+   */
+  sleep(): void {
+    const spec = this.lastSpec
+    if (spec !== null && spec.runner === 'docker' && this.containerId !== null && this.deps.docker !== undefined) {
+      this.manualStop = true
+      this.launchGen += 1
+      const cid = this.containerId
+      const runner = this.deps.docker
+      void runner
+        .sleep(cid)
+        .then(() => {
+          this.status = { ...this.status, state: 'asleep', pid: null, stateSince: Date.now() }
+          this.deps.log?.(`node ${this.id}: asleep (container kept)`)
+        })
+        .catch((error: unknown) => {
+          this.deps.log?.(`node ${this.id}: sleep failed (${String(error)})`)
+        })
+      return
+    }
+    this.stop()
+  }
+
+  /** P10: wake from asleep. Reuses the kept container when its image still matches, else recreates. */
+  wake(): void {
+    const spec = this.lastSpec
+    if (spec === null) return
+    if (spec.runner !== 'docker') {
+      this.resume(spec)
+      return
+    }
+    if (this.status.state === 'live' || this.status.state === 'starting') return
+    const runner = this.deps.docker
+    if (runner === undefined || this.containerId === null) {
+      this.startDocker(spec)
+      return
+    }
+    this.manualStop = false
+    const cid = this.containerId
+    this.status = { ...this.status, state: 'starting', lastError: null, stateSince: Date.now() }
+    const gen = ++this.launchGen
+    void runner
+      .wake(cid, spec)
+      .then((kept) => {
+        if (gen !== this.launchGen) return
+        if (!kept) {
+          this.containerId = null
+          this.startDocker(spec)
+          return
+        }
+        this.deps.log?.(`node ${this.id}: waking existing container ${cid}`)
+        this.armReadyProbe(spec)
+      })
+      .catch(() => {
+        if (gen !== this.launchGen) return
+        this.containerId = null
+        this.startDocker(spec)
+      })
+  }
+
+  /** P10 cleanup: remove the container of a sleeping node; the volume keeps the sessions. */
+  async removeSleeping(): Promise<void> {
+    if (this.status.state !== 'asleep' || this.containerId === null) return
+    const cid = this.containerId
+    this.containerId = null
+    await this.deps.docker?.remove(cid)
+    this.status = { ...this.status, state: 'cold', pid: null, stateSince: Date.now() }
+    this.deps.log?.(`node ${this.id}: removed after 24h asleep`)
   }
 
   /** Stop the node; settles to cold when the process is actually gone. */
@@ -326,6 +416,23 @@ export class NodeSupervisor {
     this.status = { ...this.status, state: 'starting', lastError: null, stateSince: Date.now() }
     this.deps.log?.(`node ${this.id}: adopting container ${containerId}`)
     this.armReadyProbe(spec)
+    // A container that is stopped while the manager boots was put to sleep on purpose (the idle
+    // reaper keeps it); adopting it as "starting" would wake it on every deploy and undo the policy.
+    const runner = this.deps.docker
+    if (runner !== undefined) {
+      void runner
+        .isRunning(containerId)
+        .then((running) => {
+          if (running || this.containerId !== containerId) return
+          if (this.readyTimer !== null) {
+            clearTimeout(this.readyTimer)
+            this.readyTimer = null
+          }
+          this.status = { ...this.status, state: 'asleep', pid: null, lastError: null, stateSince: Date.now() }
+          this.deps.log?.(`node ${this.id}: adopted a sleeping container (kept as asleep)`)
+        })
+        .catch(() => undefined)
+    }
   }
 
   private spawnOnce(spec: ResolvedSpawnSpec): void {

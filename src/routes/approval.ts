@@ -1,4 +1,5 @@
 import type { FastifyInstance, preHandlerHookHandler } from 'fastify'
+import { eq } from 'drizzle-orm'
 import type { AppConfig } from '../config.js'
 import type { Db } from '../db/index.js'
 import { schema } from '../db/index.js'
@@ -17,8 +18,14 @@ export const registerApprovalRoutes = (
   requireUser: preHandlerHookHandler,
   upstreamClients: Map<string, SessionDriver>,
 ): void => {
-  app.get('/api/approvals', { preHandler: requireUser }, async (_request, reply) => {
-    const rows = db.select().from(schema.approvalQueue).all()
+  app.get('/api/approvals', { preHandler: requireUser }, async (request, reply) => {
+    // Fleet P5-7: an optional `?project=` scopes the queue to one project; without it every pending
+    // prompt is listed (the fleet-level view).
+    const project = (request.query as { project?: string } | undefined)?.project
+    const rows =
+      project === undefined
+        ? db.select().from(schema.approvalQueue).all()
+        : db.select().from(schema.approvalQueue).where(eq(schema.approvalQueue.projectId, project)).all()
     return reply.send({ ok: true, approvals: rows })
   })
 
