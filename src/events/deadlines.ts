@@ -9,8 +9,11 @@ import { and, eq } from 'drizzle-orm'
 import { fetchKanbanBoard } from '../board/kanban.js'
 import type { KanbanTask } from '../board/kanban.js'
 import type { Db } from '../db/index.js'
-import { deadline, decisionQueue } from '../db/schema.js'
+import { deadline, decisionQueue, pulseState } from '../db/schema.js'
 import { isInstructionCard } from './intake.js'
+
+/** A card the manager gave up on: its capsule carries the [SKIP] marker (3 visits, no resolution). */
+export const isSkipped = (t: KanbanTask): boolean => ((t.capsule ?? '') as string).includes('[SKIP]')
 import { isTelemetryCard } from './intake.js'
 
 export interface DeadlineDeps {
@@ -83,12 +86,22 @@ export const refreshDeadlines = async (deps: DeadlineDeps, project: string, boar
         .run()
       seeded += 1
     } else {
-      // A change re-arms the window from the new state (never "cancel and forget").
-      deps.db
-        .update(deadline)
-        .set({ fingerprint, level: 1, dueAt: now + (WINDOW_MS[kind] ?? 5 * MINUTE) })
-        .where(and(eq(deadline.boardId, boardId), eq(deadline.cardId, task.id), eq(deadline.kind, kind)))
-        .run()
+      // Only a CHANGE re-arms the ladder from level 1. An unchanged card keeps its level and
+      // dueAt so the 5m → 30m → 60m ladder actually progresses to termination instead of being
+      // reset every refresh (which used to fire the SLA row every ~10 minutes forever).
+      if (row.fingerprint !== fingerprint) {
+        deps.db
+          .update(deadline)
+          .set({ fingerprint, level: 1, dueAt: now + (WINDOW_MS[kind] ?? 5 * MINUTE) })
+          .where(and(eq(deadline.boardId, boardId), eq(deadline.cardId, task.id), eq(deadline.kind, kind)))
+          .run()
+      } else {
+        deps.db
+          .update(deadline)
+          .set({ fingerprint })
+          .where(and(eq(deadline.boardId, boardId), eq(deadline.cardId, task.id), eq(deadline.kind, kind)))
+          .run()
+      }
     }
   }
 
@@ -105,12 +118,24 @@ export const refreshDeadlines = async (deps: DeadlineDeps, project: string, boar
     void alive
   }
 
-  // Fleet v2 manager patrol: when the board has blocked cards or [指令] cards, seed one pending
-  // 'patrol' row (the manager pulse's wake-up in dispatch mode, where the legacy timer is off).
-  const needsPatrol =
-    board.tasks.some((t) => t.status === 'blocked') ||
-    board.tasks.some((t) => t.status === 'ops' && isInstructionCard(t.title))
-  if (needsPatrol) {
+  // Fleet v2 manager patrol: zero-token sentry. Wake the manager ONLY when the actionable set
+  // (blocked / [指令] cards / daily report) has CHANGED since the last scan. Cards marked
+  // [SKIP] in their capsule are excluded — the AI never pays for them again (a card edit or an
+  // instruction card revives them).
+  const actionable = board.tasks.filter(
+    (t) => (t.status === 'blocked' || (t.status === 'ops' && isInstructionCard(t.title))) && !isSkipped(t),
+  )
+  const d8 = new Date(now + 8 * 3_600_000).toISOString().slice(0, 10)
+  const reportKey = `report:${boardId}:${d8}`
+  const reportDue = new Date(now).getUTCHours() >= 1 && deps.db.select().from(pulseState).where(eq(pulseState.key, reportKey)).get() === undefined
+  const fp = JSON.stringify({
+    b: actionable.filter((t) => t.status === 'blocked').map((t) => `${t.id}:${(t.blocked_reason ?? '').slice(0, 40)}`).sort(),
+    i: actionable.filter((t) => t.status === 'ops').map((t) => t.id).sort(),
+    r: reportDue ? 1 : 0,
+  })
+  const fpKey = `patrol:${boardId}:fingerprint`
+  const prev = deps.db.select().from(pulseState).where(eq(pulseState.key, fpKey)).get()
+  if (fp !== (prev?.value ?? '') && (actionable.length > 0 || reportDue)) {
     const pending = deps.db
       .select()
       .from(decisionQueue)
@@ -121,10 +146,18 @@ export const refreshDeadlines = async (deps: DeadlineDeps, project: string, boar
         .insert(decisionQueue)
         .values({
           project, boardId, cardId: '', kind: 'patrol',
-          priority: 1, source: 'sla', fingerprint: 'patrol', nextEligibleAt: now,
+          priority: 1, source: 'sla', fingerprint: fp, nextEligibleAt: now,
           status: 'pending', createdAt: now, updatedAt: now,
         })
         .run()
+      deps.db.insert(pulseState).values({ key: fpKey, value: fp })
+        .onConflictDoUpdate({ target: pulseState.key, set: { value: fp } })
+        .run()
+      if (reportDue) {
+        deps.db.insert(pulseState).values({ key: reportKey, value: String(now) })
+          .onConflictDoUpdate({ target: pulseState.key, set: { value: String(now) } })
+          .run()
+      }
     }
   }
   return { seeded, cleared }

@@ -417,11 +417,14 @@ export class Scheduler {
       handoff = `【新会话交接】本员工会话已完成 ${runCount} 个回合，按轮次上限轮换新会话。上一会话最近回合摘要：\n${recent || '（无摘要）'}\n\n接新卡前先读项目白板（CONTEXT/INDEX/RULE）与卡胶囊恢复上下文。\n\n`
     }
     const COLD_START = /fetch failed|ECONNREFUSED|ECONNRESET|socket hang up|connection refused/i
+    // P2b/token-efficiency: a brief without a card id (the manager patrol delta) is prepended to the
+    // base prompt; a pointed card keeps the card+brief composition inside pointedPrompt.
     const pointed = opts.cardId !== undefined ? pointedPrompt(opts.cardId, row.prompt, opts.cardBrief) : row.prompt
+    const withBrief = opts.cardId === undefined && (opts.cardBrief ?? '') !== '' ? `${opts.cardBrief}\n\n${row.prompt}` : pointed
     const input = {
       agent,
       upstream,
-      prompt: handoff !== '' ? handoff + pointed : pointed,
+      prompt: handoff !== '' ? handoff + withBrief : withBrief,
       trigger: 'cron' as const,
       cronId: row.id,
       // P10: one session per (agent, project) -- reuse the last successful session of this schedule so

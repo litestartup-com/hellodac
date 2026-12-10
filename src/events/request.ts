@@ -9,6 +9,7 @@ import type { AdmissionContext, Role } from './admission.js'
 import type { QueueRow } from './consume.js'
 import { cron, pulseState, run } from '../db/schema.js'
 import type { Db } from '../db/index.js'
+import { isInstructionCard } from './intake.js'
 
 export const cronIdFor = (boardId: string, role: Role): string => `pulse:${boardId}:${role}`
 
@@ -47,6 +48,31 @@ export const buildCardBrief = (ctx: AdmissionContext, cardId: string): string =>
   if (others.length > 0) parts.push(`同项目最近便签：\n${others.join('\n')}`)
   parts.push('开工先读项目仓库里的 CONTEXT/INDEX/RULE 再动手。')
   return parts.join('\n')
+}
+
+/**
+ * 经理巡逻的增量待办清单（token 零浪费）：只列出本次变化涉及的 actionable 卡，每卡 ≤200 字，
+ * 由服务端从板快照生成——AI 不再读全板。SKIP 卡与无关卡一律不进清单。
+ */
+export const patrolDelta = (ctx: AdmissionContext): string => {
+  const tasks = ctx.tasks ?? []
+  const line = (s: string | null | undefined, cap: number): string => (s ?? '').replace(/\s+/g, ' ').trim().slice(0, cap)
+  const lines: string[] = []
+  for (const t of tasks) {
+    if ((t.capsule ?? '').includes('[SKIP]')) continue
+    if (t.status === 'blocked') {
+      lines.push(`[blocked] ${t.id} | ${line(t.title, 60)} | 原因:${line(t.blocked_reason, 80)} | 胶囊尾:${line(t.capsule, 120)}`)
+    } else if (t.status === 'ops' && isInstructionCard(t.title)) {
+      lines.push(`[指令] ${t.id} | ${line(t.title, 60)} | 内容:${line(t.desc, 150)}`)
+    }
+  }
+  const stale = tasks.filter(
+    (t) =>
+      (t.status === 'doing' && Date.now() - (Date.parse(t.claimed_at ?? '') || 0) > 30 * 60_000) ||
+      (t.status === 'testing' && (t.verdict ?? '').trim() === '' && Date.now() - (Date.parse(t.reviewed_at ?? '') || 0) > 15 * 60_000),
+  )
+  for (const t of stale.slice(0, 5)) lines.push(`[停滞] ${t.id} | ${line(t.title, 60)} | status=${t.status}`)
+  return lines.slice(0, 12).join('\n') || '（本次无待办变化）'
 }
 
 export interface AttemptResult {
@@ -88,7 +114,7 @@ export const requestAiTurn = async (deps: RequestDeps, row: QueueRow): Promise<R
   }
   deps.log?.(`requestAiTurn: ${row.boardId}:${row.cardId} ${row.kind} -> ${cronId}`)
 
-  const brief = buildCardBrief(built.ctx, row.cardId)
+  const brief = row.kind === 'patrol' ? patrolDelta(built.ctx) : buildCardBrief(built.ctx, row.cardId)
   const opts: { cardId?: string; policyAuthorized: true; cardBrief: string } = { policyAuthorized: true, cardBrief: brief }
   if (row.cardId !== '') opts.cardId = row.cardId
   const result = await deps.scheduler.attempt(cronId, false, opts)
