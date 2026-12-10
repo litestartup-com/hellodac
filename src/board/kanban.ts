@@ -21,6 +21,15 @@ export interface KanbanTask {
   /** Set by task.claim; the claim-timeout takeover (pulse v3 §5) reads it. */
   claimed_at?: string | null
   pr_url?: string | null
+  /** Blocked-column semantics (kanban 2.4x): kind/reason/owner of a blocked card. */
+  blocked_kind?: string | null
+  blocked_reason?: string | null
+  blocked_owner?: string | null
+  /** Reviewer claim marker; the stuck-fail wake reads it for staleness. */
+  reviewed_at?: string | null
+  /** Fleet v2: priority (P0–P3) and module lanes. */
+  priority?: string | null
+  module?: string | null
 }
 
 export interface KanbanBoard {
