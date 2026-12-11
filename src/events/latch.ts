@@ -45,7 +45,7 @@ export const latchBlocked = async (deps: LatchDeps, row: Pick<QueueRow, 'boardId
 
   const note = [
     `需人工：自动拉闸（human-gated:1）。`,
-    `目标卡 ${row.cardId} 的 ${row.kind} 连续 ${row.attempts} 次尝试无进展，已停止自动处理。`,
+    `目标卡 ${row.cardId} 的 ${row.kind} 经 3 级 SLA 催办（5/30/60 分钟）仍无进展，已停止自动处理。`,
     `最后状态：${task.status}。人工修改本卡（改验收/改派/移出 blocked）后系统才会重新接管。`,
     ``,
     task.capsule ?? '',
@@ -58,7 +58,7 @@ export const latchBlocked = async (deps: LatchDeps, row: Pick<QueueRow, 'boardId
     await writeOp(deps, row.boardId, fresh.seq, 'task.move', row.cardId, {
       status: 'blocked',
       blocked_kind: 'env',
-      reason: `自动拉闸：${row.kind} 连续 ${row.attempts} 次无进展`,
+      reason: `自动拉闸：${row.kind} 经 3 级 SLA 催办无进展`,
     })
   } catch (err) {
     // A board-side refusal must not loop forever: the row is terminalised by the consumer.
