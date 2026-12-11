@@ -17,6 +17,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ARG NPM_REGISTRY=https://registry.npmjs.org
 # The pinned version matches the first line of SUPPORTED_DSH in src/dsh-matrix.ts (a standing check-docs assertion; bump it together when upstream ships a new release)
 ARG DSH_VERSION=0.2.2-rc.5
+# The facade for the default (0.2.2-rc.5) line: ohdsh-api-facade v0.2.9, pinned to
+# github:litestartup-com/dsh-api-gateway#f73cc2d (= GATEWAY_REF_020_2 in src/dsh-matrix.ts; the same
+# commit also pairs the 0.2.1 line via GATEWAY_REF_020_1).
 # Empty default = "resolve per version": gen-node-profile.mjs maps DSH_VERSION to the paired facade
 # ref (GATEWAY_REF_BY_VERSION, kept in sync with the matrix rows -- a pre-corridor facade on a 0.2.0
 # host dies silently, dsh-facts §18.2). An explicit --build-arg overrides (pinned legacy builds).
