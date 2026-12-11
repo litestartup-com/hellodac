@@ -198,14 +198,22 @@ export const fireDue = async (deps: DeadlineDeps): Promise<FireResult> => {
     const window = LEVEL_WINDOW[nextLevel]
     if (window === undefined) {
       // level 3 → hand to the S4 latch: one last row, no re-arm. A human must move the card.
-      deps.db
-        .insert(decisionQueue)
-        .values({
-          project: row.project, boardId: row.boardId, cardId: row.cardId, kind: 'sla:blocked',
-          priority: 1, source: 'sla', fingerprint: row.fingerprint, nextEligibleAt: now,
-          status: 'pending', createdAt: now, updatedAt: now,
-        })
-        .run()
+      // Never stack duplicates for one card: a pending sla:blocked row already covers it.
+      const already = deps.db
+        .select()
+        .from(decisionQueue)
+        .where(and(eq(decisionQueue.cardId, row.cardId), eq(decisionQueue.kind, 'sla:blocked'), eq(decisionQueue.status, 'pending')))
+        .all()
+      if (already.length === 0) {
+        deps.db
+          .insert(decisionQueue)
+          .values({
+            project: row.project, boardId: row.boardId, cardId: row.cardId, kind: 'sla:blocked',
+            priority: 1, source: 'sla', fingerprint: row.fingerprint, nextEligibleAt: now,
+            status: 'pending', createdAt: now, updatedAt: now,
+          })
+          .run()
+      }
       deps.db.delete(deadline).where(and(eq(deadline.boardId, row.boardId), eq(deadline.cardId, row.cardId), eq(deadline.kind, row.kind))).run()
       result.blocked += 1
       deps.log?.(`deadline ${row.boardId}:${row.cardId} ${row.kind} level ${row.level} -> sla:blocked`)

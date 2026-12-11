@@ -30,7 +30,7 @@ export interface ConsumeDeps {
   log?: ((message: string) => void) | undefined
 }
 
-export interface ConsumeResult { processed: number; admitted: number; skipped: number; deferred: number; dropped: number }
+export interface ConsumeResult { processed: number; admitted: number; skipped: number; deferred: number; dropped: number; failed: number }
 
 export const recordOnlyAdmit: Admit = async () => ({ ok: false, reason: 'record-only: dispatch not wired (S2)' })
 
@@ -46,10 +46,24 @@ export const runConsumer = async (deps: ConsumeDeps): Promise<ConsumeResult> => 
     .limit(deps.maxRows ?? 50)
     .all()
 
-  const result: ConsumeResult = { processed: 0, admitted: 0, skipped: 0, deferred: 0, dropped: 0 }
+  const result: ConsumeResult = { processed: 0, admitted: 0, skipped: 0, deferred: 0, dropped: 0, failed: 0 }
   for (const row of rows) {
     result.processed += 1
-    const verdict = await admit(row)
+    // Row isolation: one bad row (e.g. a board-side 403) must never stall the whole tick again.
+    let verdict: AdmissionVerdict
+    try {
+      verdict = await admit(row)
+    } catch (err) {
+      const reason = `error: ${String((err as Error).message ?? err).replace(/\s+/g, ' ').slice(0, 160)}`
+      deps.db
+        .update(decisionQueue)
+        .set({ status: 'failed', reason, attempts: row.attempts + 1, updatedAt: now })
+        .where(eq(decisionQueue.id, row.id))
+        .run()
+      result.failed += 1
+      deps.log?.(`consumer: row ${row.boardId}:${row.cardId} ${row.kind} failed — ${reason}`)
+      continue
+    }
     if (verdict.ok) {
       deps.db
         .update(decisionQueue)
@@ -82,6 +96,6 @@ export const runConsumer = async (deps: ConsumeDeps): Promise<ConsumeResult> => 
     if (dropping) result.dropped += 1
     else result.skipped += 1
   }
-  deps.log?.(`consumer: processed=${result.processed} admitted=${result.admitted} skipped=${result.skipped} deferred=${result.deferred} dropped=${result.dropped}`)
+  deps.log?.(`consumer: processed=${result.processed} admitted=${result.admitted} skipped=${result.skipped} deferred=${result.deferred} dropped=${result.dropped} failed=${result.failed}`)
   return result
 }

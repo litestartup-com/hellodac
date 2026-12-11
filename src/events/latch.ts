@@ -51,9 +51,19 @@ export const latchBlocked = async (deps: LatchDeps, row: Pick<QueueRow, 'boardId
     task.capsule ?? '',
   ].join('\n')
 
-  await writeOp(deps, row.boardId, board.seq, 'task.set_capsule', row.cardId, { capsule: note })
-  const fresh = await readBoard(deps, row.boardId)
-  await writeOp(deps, row.boardId, fresh.seq, 'task.move', row.cardId, { status: 'blocked' })
+  try {
+    await writeOp(deps, row.boardId, board.seq, 'task.set_capsule', row.cardId, { capsule: note })
+    const fresh = await readBoard(deps, row.boardId)
+    // kanban 2.42+ validates the move: blocked_kind (and reason) are required fields.
+    await writeOp(deps, row.boardId, fresh.seq, 'task.move', row.cardId, {
+      status: 'blocked',
+      blocked_kind: 'env',
+      reason: `自动拉闸：${row.kind} 连续 ${row.attempts} 次无进展`,
+    })
+  } catch (err) {
+    // A board-side refusal must not loop forever: the row is terminalised by the consumer.
+    return { moved: false, reason: `write denied: ${String((err as Error).message ?? err).slice(0, 120)}` }
+  }
   void deps.now
   return { moved: true, reason: 'latched' }
 }

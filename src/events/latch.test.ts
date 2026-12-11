@@ -29,7 +29,7 @@ test('latch: moves the card to blocked with the human-gated capsule', async () =
   assert.match(String(ops[0]?.fields.capsule), /human-gated:1/)
   assert.match(String(ops[0]?.fields.capsule), /old note/)
   assert.equal(ops[1]?.op, 'task.move')
-  assert.deepEqual(ops[1]?.fields, { status: 'blocked' })
+  assert.deepEqual(ops[1]?.fields, { status: 'blocked', blocked_kind: 'env', reason: '自动拉闸：sla:doing-stale 连续 3 次无进展' })
   assert.equal(ops[1]?.base_seq, 10) // the capsule op advanced the board's seq, so the move re-reads
 })
 
