@@ -54,6 +54,7 @@ const stubDocker = (startFails = false): { runner: DockerRunner; calls: { ensure
       calls.logs += 1
       return 'docker-logs\n'
     },
+    isRunning: async () => true,
     listManaged: async () => [],
   } as unknown as DockerRunner
   return { runner, calls }
