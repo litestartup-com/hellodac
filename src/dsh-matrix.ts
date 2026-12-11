@@ -31,10 +31,11 @@ export interface DshPair {
  */
 export const GATEWAY_PACKAGE = 'ohdsh-api-facade'
 /**
- * The facade ref paired with the DEFAULT matrix row (= tag v0.2.5, the 0.2.0 corridor release:
- * dual-range peers, the wireStream arity adaptation and the assistant/chunk typewriter restoration
- * for frozen-wire clients -- dsh-facts §18.13). Every code path that combines the default version
- * with a ref uses this constant, so the default pair can never drift apart.
+ * The facade ref of the 0.2.0 corridor (= tag v0.2.5, the 0.2.0 corridor release: dual-range peers,
+ * the wireStream arity adaptation and the assistant/chunk typewriter restoration for frozen-wire
+ * clients -- dsh-facts §18.13). GATEWAY_REF is the fallback ref for pinned 0.2.0 paths and legacy
+ * callers; the DEFAULT line moved to 0.2.2-rc.5 (GATEWAY_REF_020_2), so the default pair resolves
+ * through resolvePair, never this constant alone.
  */
 export const GATEWAY_REF = 'github:litestartup-com/dsh-api-gateway#398ea94'
 /**
@@ -44,9 +45,25 @@ export const GATEWAY_REF = 'github:litestartup-com/dsh-api-gateway#398ea94'
  * cards hang forever -- dsh-facts §18.2); it must never be paired with a new-line version.
  */
 export const GATEWAY_REF_LEGACY = 'github:litestartup-com/dsh-api-gateway#b592b4f'
+/**
+ * The facade ref paired with the 0.2.1 line = tag v0.2.9 (align-03/align-26): the peer window widened to
+ * `^0.1.2-rc.1 || ^0.2.0-0 || ^0.2.1-rc.1 || ^0.2.2-0`. The facade's peer window still carries a
+ * `^0.2.2-0` arm, which under strict peer resolution auto-installs dsh-settings@0.2.2-rc.5 (cordis ~4.1)
+ * against this line's cordis ~4.0.5 -> ERESOLVE; the profile pins the facade's three dsh-* peers to the
+ * matching 0.2.1-rc.5 versions instead (LEGACY_PEER_PINS), so no --legacy-peer-deps is needed.
+ */
+export const GATEWAY_REF_020_1 = 'github:litestartup-com/dsh-api-gateway#f73cc2d'
+/** Facade pin for the Node 24 / DSH 0.2.2 corridor = v0.2.9 (align-06: control projection batch frames + tool failure codes). */
+export const GATEWAY_REF_020_2 = 'github:litestartup-com/dsh-api-gateway#f73cc2d'
 
 export const SUPPORTED_DSH: DshPair[] = [
-  // 0.2.0 corridor (2026-09-30/10-01, fact card dsh-facts §18): the default line (npm latest).
+  // 0.2.2 corridor (align-05/06, fact card dsh-facts §19): Node 24 base line -- the DEFAULT line.
+  // Verified via the 0.2.2 pilot/conformance smoke; pairs with facade f73cc2d.
+  { dsh: '0.2.2-rc.5', gateway: GATEWAY_REF_020_2, status: 'verified' },
+  // 0.2.1 corridor (align-26): a low-risk transition line (no Node 24 requirement, plan §4.1).
+  // Verified via the align-01 pilot full-chain smoke; pairs with facade f73cc2d.
+  { dsh: '0.2.1-rc.5', gateway: GATEWAY_REF_020_1, status: 'verified' },
+  // 0.2.0 corridor (2026-09-30/10-01, fact card dsh-facts §18): the npm-latest line (no longer default).
   // Manager-side promotion evidence (2026-10-01, Windows bare-metal + GitHub CI):
   // - full-chain smoke on a real 0.2.0-rc.2 node: gateway smoke --model 7/7 (real turn),
   //   smoke-proxy-b all steps (manager client, chunk frames through the mux), question +

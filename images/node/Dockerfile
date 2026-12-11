@@ -2,9 +2,9 @@
 #
 # Dependencies are frozen at build time (DSH pinned version + gateway pinned commit), zero install at runtime.
 # Building in China:
-#   --build-arg NODE_IMAGE=docker.m.daocloud.io/library/node:22-bookworm-slim
+#   --build-arg NODE_IMAGE=docker.m.daocloud.io/library/node:24-bookworm-slim
 #   --build-arg NPM_REGISTRY=https://registry.npmmirror.com
-ARG NODE_IMAGE=node:22-bookworm-slim
+ARG NODE_IMAGE=node:24-bookworm-slim
 FROM ${NODE_IMAGE}
 
 # git: plugins/workspaces; curl/jq: tools agents use often; tzdata: TZ=Asia/Shanghai;
@@ -16,7 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 ARG NPM_REGISTRY=https://registry.npmjs.org
 # The pinned version matches the first line of SUPPORTED_DSH in src/dsh-matrix.ts (a standing check-docs assertion; bump it together when upstream ships a new release)
-ARG DSH_VERSION=0.2.0-rc.2
+ARG DSH_VERSION=0.2.2-rc.5
 # Empty default = "resolve per version": gen-node-profile.mjs maps DSH_VERSION to the paired facade
 # ref (GATEWAY_REF_BY_VERSION, kept in sync with the matrix rows -- a pre-corridor facade on a 0.2.0
 # host dies silently, dsh-facts §18.2). An explicit --build-arg overrides (pinned legacy builds).

@@ -119,6 +119,15 @@ export const LEGACY_PEER_PINS: Record<string, Record<string, string>> = {
     '@deepseek-ai/dsh-util-workspace-path': '0.2.0-rc.2',
     '@deepseek-ai/dsh-workflow': '0.2.0-rc.2',
   },
+  // 0.2.1 corridor (align-26, align-03): pin the three facade peers to the matching 0.2.1-rc.5 versions
+  // so strict peer resolution converges on the 0.2.1 line instead of the facade's `^0.2.2-0` arm pulling
+  // dsh-settings@0.2.2-rc.5 (cordis 4.1) -> ERESOLVE. No --legacy-peer-deps (measured by lock:profile).
+  // Kept word-for-word in sync with gen-node-profile.mjs.
+  '0.2.1-rc.5': {
+    '@deepseek-ai/dsh-sandbox-policy': '0.2.1-rc.5',
+    '@deepseek-ai/dsh-session': '0.2.1-rc.5',
+    '@deepseek-ai/dsh-settings': '0.2.1-rc.5',
+  },
 }
 
 export const profileDependencies = (

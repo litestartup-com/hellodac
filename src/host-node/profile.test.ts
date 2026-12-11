@@ -59,7 +59,7 @@ test('Capability two regression: profileInstallCommand appends --legacy-peer-dep
   const clean = profileInstallCommand('win32', '0.1.2-rc.1')
   assert.ok(!clean.args.includes('--legacy-peer-deps'), 'the 0.1.2 pair does not need it')
   const dflt = profileInstallCommand('linux')
-  assert.ok(dflt.args.includes('--legacy-peer-deps'), 'the default follows the matrix first row (0.2.0-rc.2), which carries the flag')
+  assert.ok(!dflt.args.includes('--legacy-peer-deps'), 'the default follows the matrix first row (0.2.2-rc.5), which resolves its peers without the flag')
   assert.equal(clean.cmd, 'npm')
 })
 

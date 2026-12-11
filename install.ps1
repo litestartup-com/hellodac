@@ -1,4 +1,4 @@
-﻿# DAC — one-command install for Windows (bare-metal form: manager + brain + personal, running right on this machine).
+# DAC — one-command install for Windows (bare-metal form: manager + brain + personal, running right on this machine).
 #
 # Recommended (download and read it first):
 #   irm https://raw.githubusercontent.com/litestartup-com/hellodac/v1.2.0/install.ps1 -OutFile install.ps1
@@ -18,7 +18,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$DSH_VERSION = '0.2.0-rc.2' # keep in sync with src/dsh-version.ts
+$DSH_VERSION = '0.2.2-rc.5' # keep in sync with src/dsh-matrix.ts
 
 function Step([string]$Msg) { Write-Host "[install] $Msg" -ForegroundColor Cyan }
 function Plan([string]$Msg) { Write-Host "[plan] $Msg" -ForegroundColor DarkGray }

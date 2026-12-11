@@ -8,7 +8,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { withConfigLock, writeFileAtomic } from '../config-store.js'
 import type { ManagerConfigFile } from '../config.js'
 import { initWorkspace } from '../workspace/init.js'
-import { COMPAT_DSH_VERSION, DSH_INSTALL_COMMAND, GATEWAY_REF, dshCompatible } from '../dsh-version.js'
+import { COMPAT_DSH_VERSION, DSH_INSTALL_COMMAND, GATEWAY_REF, dshCompatible, resolvePair } from '../dsh-version.js'
 // Capability one (2026-09-20): profile create/install/key/dependency commands moved into the
 // shared host-node module (used by both setup and provision); this file imports the ones it
 // needs and re-exports them to keep the existing import surface.
@@ -501,7 +501,7 @@ const installNodeProfiles = (options: SetupOptions, dshBin: string): Map<string,
   ]
   const gatewayDep =
     options.gatewayLocal === null
-      ? GATEWAY_REF
+      ? (resolvePair(COMPAT_DSH_VERSION)?.gateway ?? GATEWAY_REF)
       : `file:${resolve(options.gatewayLocal).replace(/\\/g, '/')}`
   console.log(`   gateway dependency: ${gatewayDep}`)
   const nodeHomes = new Map<string, string>()
