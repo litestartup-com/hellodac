@@ -181,6 +181,22 @@ try {
   if (!entrypoint.includes('node_modules/@deepseek-ai/dsh/lib/bin.js')) {
     failures.push('images/node/entrypoint.sh: missing the profile-local-bin boot preference (a mixed-tree boot double-instances dsh-app-boot and breaks live settings writes on the new lines, dsh-facts §19.9)')
   }
+  // dsh022-entrypoint-host (fleet-v3): the profile-local-bin boot must compute a concrete IPv4 and pass
+  // --host -- the manager's docker runner only passes --port/--trusted-host (src/nodes/docker-runner.ts),
+  // so with no explicit --host the 0.2.x launcher binds 0.0.0.0 and DSH aborts (r2 canary failure). The
+  // legacy (no profile-local bin) path must stay untouched.
+  if (!entrypoint.includes('NODE_IP="$(hostname -I')) {
+    failures.push('images/node/entrypoint.sh: the profile-local-bin boot does not compute NODE_IP from hostname -I (dsh022-entrypoint-host: --host must be a concrete IPv4)')
+  }
+  if (!entrypoint.includes('--host "$NODE_IP"')) {
+    failures.push('images/node/entrypoint.sh: the profile-local-bin boot does not append --host "$NODE_IP" (without it DSH binds 0.0.0.0 and aborts)')
+  }
+  if (!entrypoint.includes('refusing to bind 0.0.0.0')) {
+    failures.push('images/node/entrypoint.sh: the no-IPv4 path does not fail explicitly (must refuse to bind 0.0.0.0)')
+  }
+  if (!entrypoint.includes('exec dsh --profile dac-node --no-open "$@"')) {
+    failures.push('images/node/entrypoint.sh: the legacy (no profile-local bin) launch path changed (it must stay unchanged)')
+  }
   // The upgrade script's SUPPORTED table = the set of matrix rows (the dsh list + needsLegacyPeerDeps alignment) --
   // adding a matrix row/changing a flag while the script table lags = CI red.
   const upgradeSrc = readFileSync(join(root, 'scripts/upgrade-node-version.mjs'), 'utf8')

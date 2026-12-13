@@ -113,6 +113,16 @@ fi
 #    entry"). Legacy-line profiles have no local bin and keep the prod-proven global launch.
 PROFILE_BIN="$DSH_HOME/profiles/dac-node/node_modules/@deepseek-ai/dsh/lib/bin.js"
 if [ -f "$PROFILE_BIN" ]; then
-  exec node "$PROFILE_BIN" --profile dac-node --no-open "$@"
+  # 0.2.x corridor: DSH rejects --host 0.0.0.0 (security), and the manager's docker runner passes only
+  # --port/--trusted-host (src/nodes/docker-runner.ts) -- never --host. With no explicit --host the new
+  # lines bind 0.0.0.0 and the launcher aborts (r2 canary failure). Compute this container's concrete
+  # IPv4 (the manager reaches it over the hive network via the node-<id> alias) and pass it explicitly;
+  # with no address, refuse to boot rather than fall back to 0.0.0.0.
+  NODE_IP="$(hostname -I 2>/dev/null | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) { print $i; exit } }')"
+  if [ -z "${NODE_IP:-}" ]; then
+    echo "[entrypoint] fatal: no concrete IPv4 for --host (refusing to bind 0.0.0.0)" >&2
+    exit 1
+  fi
+  exec node "$PROFILE_BIN" --profile dac-node --no-open --host "$NODE_IP" "$@"
 fi
 exec dsh --profile dac-node --no-open "$@"
