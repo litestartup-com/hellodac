@@ -197,6 +197,12 @@ try {
   if (!entrypoint.includes('exec dsh --profile dac-node --no-open "$@"')) {
     failures.push('images/node/entrypoint.sh: the legacy (no profile-local bin) launch path changed (it must stay unchanged)')
   }
+  // dsh022-entrypoint-host (fleet-v3): the profile webserver row must pass --host through as a dynamic
+  // expression (ctx.webStartup.host) -- a hard-coded host: '0.0.0.0' overrides --host, so the entrypoint's
+  // --host "$NODE_IP" is dead without it and DSH 0.2.x rejects the wildcard bind at webserver activation.
+  if (!readFileSync(join(root, 'images/node/gen-node-profile.mjs'), 'utf8').includes("host: !!js ctx.webStartup.host ?? '0.0.0.0'")) {
+    failures.push('images/node/gen-node-profile.mjs: the webserver row does not pass --host through ctx.webStartup.host (a hard-coded 0.0.0.0 overrides --host and DSH 0.2.x rejects the wildcard bind)')
+  }
   // The upgrade script's SUPPORTED table = the set of matrix rows (the dsh list + needsLegacyPeerDeps alignment) --
   // adding a matrix row/changing a flag while the script table lags = CI red.
   const upgradeSrc = readFileSync(join(root, 'scripts/upgrade-node-version.mjs'), 'utf8')
