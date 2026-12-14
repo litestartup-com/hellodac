@@ -71,3 +71,21 @@ test('consumer: not-yet-eligible rows are left alone', async () => {
   assert.equal(r.processed, 0)
   assert.equal(db.select().from(decisionQueue).all()[0]?.status, 'pending')
 })
+
+test('consumer: atomic claim — a second consumer never dispatches the same row twice', async () => {
+  const db = openDb(':memory:').db
+  seed(db, [{ nextEligibleAt: 0 }])
+  let calls = 0
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const admit = async () => { calls += 1; await gate; return { ok: true, reason: '' } }
+  const first = runConsumer({ db, now: () => 0, admit })
+  await new Promise((resolve) => setTimeout(resolve, 10)) // let the first consumer claim + await admit
+  const second = await runConsumer({ db, now: () => 0, admit })
+  assert.equal(second.processed, 0, 'the row is leased by the first consumer (dispatching), not pending any more')
+  release()
+  const r1 = await first
+  assert.equal(r1.admitted, 1)
+  assert.equal(calls, 1)
+  assert.equal(db.select().from(decisionQueue).all()[0]?.status, 'consumed')
+})

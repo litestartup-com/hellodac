@@ -48,6 +48,15 @@ export const runConsumer = async (deps: ConsumeDeps): Promise<ConsumeResult> => 
 
   const result: ConsumeResult = { processed: 0, admitted: 0, skipped: 0, deferred: 0, dropped: 0, failed: 0 }
   for (const row of rows) {
+    // Lease semantics: claim the row atomically before doing any work. Only the consumer that
+    // flips pending → dispatching may dispatch it; a crashed process leaves dispatching rows
+    // that the pipeline start resets back to pending.
+    const claimed = deps.db
+      .update(decisionQueue)
+      .set({ status: 'dispatching', updatedAt: now })
+      .where(and(eq(decisionQueue.id, row.id), eq(decisionQueue.status, 'pending')))
+      .run()
+    if (claimed.changes !== 1) continue
     result.processed += 1
     // Row isolation: one bad row (e.g. a board-side 403) must never stall the whole tick again.
     let verdict: AdmissionVerdict
@@ -77,6 +86,7 @@ export const runConsumer = async (deps: ConsumeDeps): Promise<ConsumeResult> => 
       deps.db
         .update(decisionQueue)
         .set({
+          status: 'pending',
           nextEligibleAt: now + verdict.deferMs,
           attempts: verdict.patient === true ? row.attempts : row.attempts + 1,
           reason: verdict.reason,

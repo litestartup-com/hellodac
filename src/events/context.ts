@@ -61,6 +61,16 @@ export const buildContext = async (deps: ContextDeps, row: QueueRow): Promise<Bu
           .where(and(eq(run.state, 'running'), eq(run.agentId, agentId)))
           .all()[0]?.n ?? 0)
 
+  // Card mutex: a card that already has a running turn must not get a second one.
+  const cardInflight =
+    row.cardId === ''
+      ? 0
+      : (deps.db
+          .select({ n: count() })
+          .from(run)
+          .where(and(eq(run.state, 'running'), eq(run.cardId, row.cardId)))
+          .all()[0]?.n ?? 0)
+
   const dispatchKey = `dispatch:${row.boardId}:${role}:${row.kind}`
   const lastRow = deps.db.select().from(pulseState).where(eq(pulseState.key, dispatchKey)).get()
   const lastDispatch = lastRow === undefined ? 0 : Number(lastRow.value) || 0
@@ -103,6 +113,7 @@ export const buildContext = async (deps: ContextDeps, row: QueueRow): Promise<Bu
     inflightForAgent,
     attempts: row.attempts,
     maxNoProgress: deps.maxNoProgress,
+    cardInflight,
   }
   void project
   return { ctx, duplicatePending, mine }

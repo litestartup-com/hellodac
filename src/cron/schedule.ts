@@ -427,6 +427,8 @@ export class Scheduler {
       prompt: handoff !== '' ? handoff + withBrief : withBrief,
       trigger: 'cron' as const,
       cronId: row.id,
+      // The run row records its card so /runs can attribute every dispatch (was null before).
+      cardId: opts.cardId ?? null,
       // P10: one session per (agent, project) -- reuse the last successful session of this schedule so
       // the manager/reviewer keep per-project memory instead of starting cold every pulse.
       // P2b: on rotation the previous session is deliberately NOT reused.

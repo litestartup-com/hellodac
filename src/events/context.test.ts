@@ -69,3 +69,13 @@ test('context: no duplicate when no older pending row', async () => {
   const built = await buildContext(deps, row())
   assert.equal(built.duplicatePending, false)
 })
+
+test('context: cardInflight counts running turns on the same card only', async () => {
+  const deps = mkDeps()
+  deps.db.insert(run).values({ id: 'rc1', agentId: 'w', trigger: 'cron', state: 'running', startedAt: NOW - 1_000, cardId: 'c1' }).run()
+  deps.db.insert(run).values({ id: 'rc2', agentId: 'w', trigger: 'cron', state: 'running', startedAt: NOW - 1_000, cardId: 'c2' }).run()
+  const built = await buildContext(deps, row())
+  assert.equal(built.ctx.cardInflight, 1)
+  const cardless = await buildContext(deps, row({ cardId: '' }))
+  assert.equal(cardless.ctx.cardInflight, 0)
+})

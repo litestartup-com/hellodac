@@ -33,6 +33,8 @@ export interface AdmissionContext {
   /** the row's own attempts so far (progress counter) */
   attempts: number
   maxNoProgress: number
+  /** running AI turns on the row's card (card mutex; 0 for card-less rows) */
+  cardInflight?: number | undefined
 }
 
 export type Verdict =
@@ -99,6 +101,9 @@ export const admit = (
   const task = ctx.tasks?.find((t) => t.id === row.cardId)
   const mineReason = ownershipCheck(row.kind, task, opts.mine)
   if (mineReason !== null) return { ok: false, reason: mineReason }
+  // 4b. card mutex: one card, one AI turn. A card that already has a running turn queues the
+  // new dispatch instead of letting a second session touch the same card (other cards stay parallel).
+  if (row.cardId !== '' && (ctx.cardInflight ?? 0) > 0) return { ok: false, reason: 'card-busy', deferMs: 30_000, patient: true }
   // 5. progress
   if (task !== undefined && row.fingerprint !== null && row.fingerprint === fingerprintOf(task) && row.attempts > 0) {
     if (row.attempts >= ctx.maxNoProgress) return { ok: false, reason: `no-progress(${row.attempts})` }
